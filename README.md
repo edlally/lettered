@@ -1,16 +1,39 @@
-# Lettered — quick start (30 seconds)
+# Lettered — Next.js site
 
-**What it is:** a single-file WebGL2 page where a visitor types a word and gets a ring *made of the letters themselves*, path-traced in a studio, with a stress heat-map, automatic structural bars, a watertight castable STL export, a cutscene on export, and a scroll-out reveal to a rasterised European high street. Business context: the owner (bench jeweller) casts and finishes the rings; this is the design engine, the shop is not built yet.
+The Lettered ring configurator as a Next.js 16 (App Router, TypeScript) website. The configurator is the **only** feature: one page, `/`.
 
-**Read `HANDOFF.md` first** — it documents every module, formula, unit, test, gap and the publishing workflow.
+The engine is **not rewritten**. `engine/` is the original project (`src.html`, `mod/m1…m8`, `fonts/`, `build.py`, `HANDOFF.md`, tools). At build time `scripts/build-engine.mjs` assembles it exactly the way `engine/build.py` does, then splits it into three pieces:
 
+| Generated file | What it is |
+|---|---|
+| `public/engine/lettered.js` | the engine script, byte-identical to the inline `<script>` of the published single-file `index.html` |
+| `generated/lettered.css` | the page CSS from `src.html` (imported in `app/layout.tsx`) |
+| `generated/shell.ts` | the page markup and `<title>` from `src.html` (rendered by `app/page.tsx`) |
+
+`app/page.tsx` renders that markup untouched (React never manages anything inside it) and loads the engine with `next/script` once the page is interactive. The engine then owns its DOM exactly as it did in the single-file page. The build prints the sha256 of the assembled page; it equals the published build `5ee583e7…59e8` listed in `engine/README.md`.
+
+## Commands
+
+```bash
+npm install
+npm run dev            # http://localhost:3000  (rebuilds the engine pieces first)
+npm run build          # production build (what Vercel runs)
+npm start              # serve the production build
+npm run build:static   # static export in out/ with relative asset paths (any static host, any sub-folder)
+npm run build:artifact # out/ repackaged into artifact/ for hosts that reserve "_" paths (Claude artifacts)
+npm run engine:watch   # regenerate the engine pieces whenever engine/ changes (reload the browser after)
 ```
-python3 build.py          # src.html + mod/m1..m8 + fonts  ->  index.html  (no dependencies)
-sha256sum index.html      # published build: 5ee583e7f77f617bfded711145b6776b583b29e9748e3b866b39b729339959e8
-open index.html           # needs WebGL2 (EXT_color_buffer_float strongly preferred)
-```
 
-- Edit `src.html` and `mod/*.js` only. **Never edit `index.html`** (generated).
-- The ring's SDF exists in 3 hand-synced copies (`FS_PT` in src.html, `G_RING` in m6, `makeSDF` in m7) + constants in the STL worker string — change all together (HANDOFF §5.2).
-- Tests: `tools/*.py` (Playwright + system Chrome with SwiftShader); see HANDOFF §12.
-- Not implemented yet: 0.15 mm finishing allowance, 9/18 ct + palladium + UK-size options, the shop (HANDOFF §2, §15).
+Node ≥ 20.9.
+
+## Editing the configurator
+
+Edit `engine/src.html` and `engine/mod/*.js` only (see `engine/HANDOFF.md`, especially the three hand-synced copies of the ring SDF in §5.2). Never edit `generated/` or `public/engine/lettered.js`; both are git-ignored and rebuilt before every `dev`/`build`. `python3 engine/build.py` still produces the standalone single-file page.
+
+## Hosting
+
+- **Live preview (current):** the static export is published as a private Claude artifact, "Lettered — rings built from the letters themselves", slug `0287cf2e-29d3-4678-88ce-c4956fbc21ed`. It declares the `downloads` capability, so Export STL can save files inside the viewer (there the engine wraps the STL in a .zip; see HANDOFF §7.3). To update it, run `npm run build:artifact` and republish every file in `artifact/`, with paths relative to that folder.
+- **Vercel:** import the repository; the defaults work (`npm run build`). No environment variables are needed.
+- **Any static host:** `npm run build:static` and upload `out/`.
+
+Everything runs in the visitor's browser (WebGL2; `EXT_color_buffer_float` strongly preferred). There is no server code yet; the shop described in HANDOFF §15.1 is not built.
