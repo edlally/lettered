@@ -445,7 +445,7 @@ async function deliverSTL(){
 }
 const SAVE_MSG={saved:r=>`Saved <b>${r.name}</b> — unzip it to get the .stl`,file:r=>`Downloaded <b>${r.name}</b>`,declined:()=>'Save cancelled.',busy:()=>'A save prompt is already open.',blocked:r=>`This viewer wouldn’t save the file${r.code?` (${r.code})`:''} — open the artifact in a desktop browser tab to export.`,none:()=>''};
 let stlBusy=false;
-/* The mesh build is pure number-crunching, so it runs in a Web Worker (the cutscene stays at full frame rate); if workers are unavailable it falls back to the main thread. */
+/* The mesh build is pure number-crunching, so it runs in a Web Worker (the page stays responsive); if workers are unavailable it falls back to the main thread. */
 function meshWorkerSource(){
   return ['const window=self;let st={};',
     'const barT=()=>Math.max(0.6,0.5*st.thick);',
@@ -472,18 +472,16 @@ function meshJob(R,hT,name,progress){
     }catch(e){fall();}
   });
 }
-async function exportSTL(hT,opts){
+async function exportSTL(hT){
   if(stlBusy||!RING)return null;stlBusy=true;const el=$('#stlTxt'),btn=$('#stl');btn.disabled=true;
-  const cut=!!(opts&&opts.cut)&&typeof playCutscene==='function';
-  let pr=0;const prog=p=>{pr=p;CUT.prog=p;el.innerHTML=`<b>Building the solid…</b> ${Math.round(p*100)}%`;};
+  const prog=p=>{el.innerHTML=`<b>Building the solid…</b> ${Math.round(p*100)}%`;};
   let stats=null;
   try{
     prog(0);await yieldMicro();
     const R=RING,mt=METALS[st.metal];
     const nm=(st.text.trim().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'')||'RING')+'_US'+st.us;
     const job=meshJob(R,hT||0.08,nm,prog);
-    const cutP=cut?playCutscene(job):null;           /* resolves once the ring has been put back down */
-    const res=await job;if(cutP)await cutP;
+    const res=await job;
     if(res.err)throw res.err;
     const F=res.F,buf=res.buf;
     const fn=`lettered_${nm}.stl`;LAST={fn,buf};
@@ -494,7 +492,7 @@ async function exportSTL(hT,opts){
       `Ø ${(2*R.rin).toFixed(1)} mm bore · ${F.size[2].toFixed(1)} mm tall · ${cm3.toFixed(3)} cm³ ≈ <b>${grams.toFixed(1)} g</b> in ${mt.n.toLowerCase()}<br>`+
       `<span id="stlSave">${SAVE_MSG[dres.how](dres)}</span> · <a href="#" id="stlAgain">Save again</a>`+(ok?'':` <span class="r">(${F.boundary} open / ${F.nonManifold} non-manifold edges, ${F.shells} shells)</span>`);
     $('#stlAgain').onclick=async ev=>{ev.preventDefault();const r=await deliverSTL();window.__lastDeliver=r;$('#stlSave').innerHTML=SAVE_MSG[r.how](r);};
-  }catch(e){console.error(e);el.innerHTML=`<span class="r">Export failed: ${e.message}</span>`;if(cut&&CUT.active)CUT.abort=true;}
+  }catch(e){console.error(e);el.innerHTML=`<span class="r">Export failed: ${e.message}</span>`;}
   btn.disabled=false;stlBusy=false;return stats;
 }
 function initStructUI(){
@@ -503,5 +501,5 @@ function initStructUI(){
   $('#heat').onchange=e=>{st.heat=e.target.checked;$('#heatBox').style.display=st.heat?'block':'none';resetAccum();};
   const L=$('#load'),upd=()=>{$('#loadV').textContent=st.load+' N';};upd();
   L.addEventListener('input',()=>{st.load=+L.value;upd();applyStress();});
-  $('#stl').onclick=()=>exportSTL(+$('#stlq').value,{cut:true});
+  $('#stl').onclick=()=>exportSTL(+$('#stlq').value);
 }

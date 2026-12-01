@@ -2,15 +2,15 @@
 
 The Lettered ring configurator as a Next.js 16 (App Router, TypeScript) website. The configurator is the **only** feature: one page, `/`.
 
-The engine is **not rewritten**. `engine/` is the original project (`src.html`, `mod/m1…m8`, `fonts/`, `build.py`, `HANDOFF.md`, tools). At build time `scripts/build-engine.mjs` assembles it exactly the way `engine/build.py` does, then splits it into three pieces:
+The engine is **not rewritten**. `engine/` is the original project (`src.html`, `mod/m1_util.js`, `mod/m7_struct.js`, `fonts/`, `build.py`, `HANDOFF.md`, tools). The street-scene zoom-out and the export cutscene were removed from it on 2026-12-01; the studio view and STL export are unchanged (`engine/HANDOFF.md` §14). At build time `scripts/build-engine.mjs` assembles it exactly the way `engine/build.py` does, then splits it into three pieces:
 
 | Generated file | What it is |
 |---|---|
-| `public/engine/lettered.js` | the engine script, byte-identical to the inline `<script>` of the published single-file `index.html` |
+| `public/engine/lettered.js` | the engine script, byte-identical to the inline `<script>` of the standalone `engine/index.html` |
 | `generated/lettered.css` | the page CSS from `src.html` (imported in `app/layout.tsx`) |
 | `generated/shell.ts` | the page markup and `<title>` from `src.html` (rendered by `app/page.tsx`) |
 
-`app/page.tsx` renders that markup untouched (React never manages anything inside it) and loads the engine with `next/script` once the page is interactive. The engine then owns its DOM exactly as it did in the single-file page. The build prints the sha256 of the assembled page; it equals the published build `5ee583e7…59e8` listed in `engine/README.md`.
+`app/page.tsx` renders that markup untouched (React never manages anything inside it) and loads the engine with `next/script` once the page is interactive. The engine then owns its DOM exactly as it did in the single-file page. The build prints the sha256 of the assembled page; it equals that of the standalone `engine/index.html` that `python3 engine/build.py` writes.
 
 ## Commands
 
@@ -28,7 +28,7 @@ Node ≥ 20.9.
 
 ## Editing the configurator
 
-Edit `engine/src.html` and `engine/mod/*.js` only (see `engine/HANDOFF.md`, especially the three hand-synced copies of the ring SDF in §5.2). Never edit `generated/` or `public/engine/lettered.js`; both are git-ignored and rebuilt before every `dev`/`build`. `python3 engine/build.py` still produces the standalone single-file page.
+Edit `engine/src.html` and `engine/mod/*.js` only (see `engine/HANDOFF.md`, especially the two hand-synced copies of the ring SDF in §5.2). Never edit `generated/` or `public/engine/lettered.js`; both are git-ignored and rebuilt before every `dev`/`build`. `python3 engine/build.py` still produces the standalone single-file page.
 
 ## Hosting
 

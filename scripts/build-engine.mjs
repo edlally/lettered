@@ -20,7 +20,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENGINE = join(ROOT, 'engine');
 
 // Same order as engine/build.py: later modules use names defined by earlier ones.
-const MODULES = ['m1_util', 'm2_city', 'm3_nav', 'm4_people', 'm5_crowd', 'm6_render', 'm7_struct', 'm8_cut'];
+const MODULES = ['m1_util', 'm7_struct'];
 const FONTS = ['archivo', 'anton', 'poppins', 'serif', 'mono'];
 
 const read = (...p) => readFileSync(join(ENGINE, ...p), 'utf8');

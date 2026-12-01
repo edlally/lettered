@@ -1,3 +1,4 @@
+# Contact sheet of studio frames: argv = out.png, spec JSON [[js, frames], ...] (negative frames = wait for that many PT samples), W, H, frames, pre-js, cols
 import os as _os
 ROOT=_os.path.normpath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)),'..'))
 INDEX_URL='file://'+_os.path.join(ROOT,'index.html')

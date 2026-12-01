@@ -14,14 +14,6 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1
 #gl:active{cursor:grabbing}
 .hud .hl{display:block}
 @media (max-width:900px){.hud .hl{display:none}}
-#lbT,#lbB{position:absolute;left:0;right:0;height:0;background:#000;z-index:4;pointer-events:none;transition:height 1.2s cubic-bezier(.3,.1,.2,1)}
-#lbT{top:0}#lbB{bottom:0}
-.cut #lbT,.cut #lbB{height:8.5%}
-#cutCap{position:absolute;left:0;right:0;bottom:calc(8.5% + 16px);text-align:center;z-index:5;pointer-events:none;opacity:0;transition:opacity .7s;color:rgba(255,255,255,.92);font:600 11px/1 -apple-system,Segoe UI,Arial,sans-serif;letter-spacing:.28em;text-transform:uppercase;text-shadow:0 1px 8px rgba(0,0,0,.6)}
-#cutSkip{position:absolute;right:16px;bottom:calc(8.5% + 10px);z-index:6;display:none;padding:7px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.35);color:#fff;font:600 11px -apple-system,Segoe UI,Arial,sans-serif;letter-spacing:.08em;cursor:pointer;backdrop-filter:blur(6px)}
-.cut #cutCap{opacity:1}.cut #cutSkip{display:block}
-.cut .hud,.cut .brand,.cut #zoomHint,.cut #ringTag{opacity:0!important;transition:opacity .5s}
-.cut canvas{cursor:default}
 .brand{position:absolute;left:22px;top:18px;pointer-events:none;mix-blend-mode:normal}
 .brand h1{margin:0;font:600 13px/1 Georgia,"Iowan Old Style",serif;letter-spacing:.42em;text-transform:uppercase;color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.45)}
 .brand p{margin:6px 0 0;font:italic 13px Georgia,serif;color:rgba(255,255,255,.78);text-shadow:0 1px 8px rgba(0,0,0,.5)}
@@ -78,18 +70,6 @@ select{width:100%;padding:9px 10px;border-radius:9px;border:1px solid #3a342b;ba
 .stat a{color:var(--accent2)}
 .note{margin:14px 0 0;padding:12px 14px;border-radius:10px;background:#1a1712;border:1px solid var(--line);font-size:12.5px;color:var(--mute)}
 .note b{color:var(--ink);font-weight:600}
-#ringTag{position:absolute;left:0;top:0;pointer-events:none;opacity:0;transition:opacity .4s;display:flex;align-items:center;gap:9px;color:#fff;font-size:12px;letter-spacing:.02em;text-shadow:0 1px 8px rgba(30,20,10,.55);white-space:nowrap}
-#ringTag i{display:block;width:26px;height:26px;border-radius:50%;border:1.5px solid rgba(255,255,255,.92);box-shadow:0 0 0 1px rgba(40,30,20,.25),0 0 14px rgba(255,235,190,.55);margin:-13px 0 -13px -13px;animation:pulse 2.6s ease-in-out infinite}
-#ringTag.left{flex-direction:row-reverse;text-align:right}#ringTag.left i{margin:-13px -13px -13px 0}
-#ringTag div{max-width:210px;white-space:normal}
-#ringTag b{display:block;margin-bottom:3px;font:600 11px/1 -apple-system,Segoe UI,Arial,sans-serif;letter-spacing:.2em;text-transform:uppercase}
-#ringTag span{display:block;opacity:.9;font-size:11.5px;line-height:1.35}
-@keyframes pulse{0%,100%{transform:scale(1);opacity:.95}50%{transform:scale(1.25);opacity:.6}}
-#zoomHint{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);pointer-events:none;text-align:center;color:#fff;text-shadow:0 1px 10px rgba(0,0,0,.55);opacity:0;transition:opacity 1.2s}
-#zoomHint span{display:block;font:600 11px/1 -apple-system,Segoe UI,Arial,sans-serif;letter-spacing:.28em;text-transform:uppercase}
-#zoomHint em{display:block;margin-top:7px;font:italic 14px Georgia,serif;opacity:.9}
-#zoomHint::after{content:"";display:block;width:1px;height:26px;margin:10px auto 0;background:linear-gradient(#fff,transparent);animation:drip 2.2s ease-in-out infinite}
-@keyframes drip{0%{transform:scaleY(0);transform-origin:top}50%{transform:scaleY(1);transform-origin:top}51%{transform-origin:bottom}100%{transform:scaleY(0);transform-origin:bottom}}
 .err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:30px;text-align:center;background:#0c0b0a;color:var(--ink);font:16px Georgia,serif}
 @media (max-width:900px){
  .app{grid-template-columns:1fr;grid-template-rows:62vh auto;height:auto;min-height:100vh}
@@ -114,9 +94,6 @@ select{width:100%;padding:9px 10px;border-radius:9px;border:1px solid #3a342b;ba
         <span class="hl">Drag to orbit · scroll / pinch to zoom</span>
       </div>
     </div>
-    <div id="lbT"></div><div id="lbB"></div><div id="cutCap"></div><button id="cutSkip" type="button">Skip ⏭</button>
-    <div id="ringTag"><i></i><div><b>Your ring</b><span id="ringTagSub"></span></div></div>
-    <div id="zoomHint"><span>Scroll to zoom out</span><em>…and see it at scale</em></div>
     <div class="err" id="err"></div>
     <div id="modal" style="display:none;position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.88);flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;cursor:pointer"><img alt="Your ring render" style="max-width:100%;max-height:82%;border-radius:8px"><span style="color:#ddd;font-size:13px">Right-click (or long-press) the image to save it · click anywhere to close</span></div>
   </main>
@@ -428,7 +405,6 @@ uniform sampler2D uSDF; uniform sampler2D uPrev;
 uniform vec2 uRes; uniform float uCount; uniform uint uSeed; uniform int uMaxB;
 uniform vec3 uCam,uRight,uUp,uFwd; uniform float uTan,uAperture,uFocus;
 uniform float uStep,uRmid,uHalfT,uStripH,uRR,uBoundR,uBoundH,uCy,uStanding,uBarT,uHeat,uGrvD;
-uniform vec3 uXP;uniform mat3 uXR;uniform int uNCap;uniform vec4 uCapA[24],uCapB[24];uniform vec3 uSkin,uCloth;
 uniform sampler2D uStress;
 uniform vec3 uF0; uniform float uRough;
 uniform vec3 uFloorAlb; uniform float uFloorRough;
@@ -462,16 +438,10 @@ float ringSDF(vec3 p){
   if(uGrvD>0.0){float gD=uGrvD*smoothstep(0.06,0.42,-s.x);if(gD>0.004){float dg=sdTri(vec2(max(s.y,0.0),uRmid+uHalfT-r),vec2(-0.62*(gD+1.0),-1.0),vec2(0.62*(gD+1.0),-1.0),vec2(0.0,gD));dm=max(dm,-dg);}}
   return dm;
 }
-/* the ring may be lifted and turned (export cutscene): world -> standard pose is (p - c0 - uXP) * uXR, i.e. the transpose of the ring's rotation */
-vec3 toLocal(vec3 p){vec3 q=(p-vec3(0.0,uCy,0.0)-uXP)*uXR;return uStanding>0.5?vec3(q.x,-q.z,q.y):q;}
-vec3 toLocalDir(vec3 d){vec3 q=d*uXR;return uStanding>0.5?vec3(q.x,-q.z,q.y):q;}
-vec3 toWorldDir(vec3 n){vec3 w=uStanding>0.5?vec3(n.x,n.z,-n.y):n;return uXR*w;}
-float capI(vec3 ro,vec3 rd,vec3 pa,vec3 pb,float r){
-  vec3 ba=pb-pa,oa=ro-pa;float baba=dot(ba,ba),bard=dot(ba,rd),baoa=dot(ba,oa),rdoa=dot(rd,oa),oaoa=dot(oa,oa);
-  float a=baba-bard*bard,b=baba*rdoa-baoa*bard,c=baba*oaoa-baoa*baoa-r*r*baba;float h=b*b-a*c;
-  if(h>=0.0&&a>1e-9){float t=(-b-sqrt(h))/a;float y=baoa+t*bard;if(y>0.0&&y<baba)return t;
-    vec3 oc=(y<=0.0)?oa:ro-pb;b=dot(rd,oc);c=dot(oc,oc)-r*r;h=b*b-c;if(h>0.0)return -b-sqrt(h);}
-  return -1.0;}
+/* world -> ring local space (ring axis = +y); the standing pose turns the ring onto its edge */
+vec3 toLocal(vec3 p){vec3 q=p-vec3(0.0,uCy,0.0);return uStanding>0.5?vec3(q.x,-q.z,q.y):q;}
+vec3 toLocalDir(vec3 d){return uStanding>0.5?vec3(d.x,-d.z,d.y):d;}
+vec3 toWorldDir(vec3 n){return uStanding>0.5?vec3(n.x,n.z,-n.y):n;}
 vec3 ringNormal(vec3 p){
   const float e=0.06; vec2 k=vec2(1.0,-1.0);
   return normalize(k.xyy*ringSDF(p+k.xyy*e)+k.yyx*ringSDF(p+k.yyx*e)+k.yxy*ringSDF(p+k.yxy*e)+k.xxx*ringSDF(p+k.xxx*e));
@@ -545,18 +515,15 @@ vec3 trace(vec3 ro,vec3 rd){
         if(uHeat>0.5){vec3 hp=lo+ld*tR;vec2 uvh=vec2(atan(hp.x,hp.z)*(0.5/PI)+0.5,clamp(0.5-hp.y/uStripH,0.0,1.0));heatAlb=heatCol(texture(uStress,uvh).r);} }
     }
     float tF=rd.y<-1e-5?-ro.y/rd.y:1e9;
-    float tH=1e9;int hI=-1;
-    for(int i=0;i<24;i++){if(i>=uNCap)break;float th=capI(ro,rd,uCapA[i].xyz,uCapB[i].xyz,uCapA[i].w);if(th>0.002&&th<tH){tH=th;hI=i;}}
-    if(tR>=1e8&&tF>=1e8&&tH>=1e8){ L+=T*(b==0?bgc:envMap(rd)); break; }
-    vec3 p,N; bool handHit=tH<tR&&tH<tF; bool floorHit=!handHit&&tF<tR;
+    if(tR>=1e8&&tF>=1e8){ L+=T*(b==0?bgc:envMap(rd)); break; }
+    vec3 p,N; bool floorHit=tF<tR;
     if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0)fog=1.0-exp(-tF/650.0);}
-    else if(handHit){p=ro+rd*tH;vec3 pa=uCapA[hI].xyz,pb=uCapB[hI].xyz;vec3 ba=pb-pa;float hh=clamp(dot(p-pa,ba)/dot(ba,ba),0.0,1.0);N=normalize(p-(pa+ba*hh));}
     else{p=ro+rd*tR;N=nR;}
     vec3 V=-rd; if(dot(N,V)<0.0)N=-N;
     vec3 tt,bt; basis(N,tt,bt);
     vec3 Vt=vec3(dot(V,tt),dot(V,bt),dot(V,N));
-    if(floorHit||handHit||uHeat>0.5){
-      float frg=floorHit?uFloorRough:(handHit?(uCapB[hI].w>0.5?0.85:0.5):0.3); vec3 fal=floorHit?uFloorAlb:(handHit?(uCapB[hI].w>0.5?uCloth:uSkin):heatAlb*0.92);
+    if(floorHit||uHeat>0.5){
+      float frg=floorHit?uFloorRough:0.3; vec3 fal=floorHit?uFloorAlb:heatAlb*0.92;
       float F=0.04+0.96*pow(1.0-max(Vt.z,0.0),5.0);
       if(rnd()<F){
         float al=max(frg*frg,0.003);
@@ -636,22 +603,32 @@ function freeTargets(){for(const t of targets)if(t){gl.deleteTexture(t.tex);gl.d
 /*@@INCLUDE@@*/
 
 /* ------------------------------------------------------------ camera/state */
-const cam={az:0,el:0.5,dist:90,dgoal:90,tx:0,ty:0,tz:0,pov:null};
+const cam={az:0,el:0.5,dist:90,dgoal:90,tx:0,ty:0,tz:0};
 let count=0,draft=false,interacting=false,idleTimer=0,passes=1,maxSamples=1500,dirtyUniforms=true;
 let ringInfo={rout:10,cy:3.5,Hs:10,rmid:9,halfT:0.9,boundH:5,standing:0};
+/* home distance frames the whole ring (further back on narrow stages); zoom runs from 32 mm to 2.5x home */
+function homeDist(){const st_=$('#stage');const asp=st_.clientWidth/Math.max(1,st_.clientHeight);return Math.max(60,8.4*ringInfo.rout)*Math.max(1,1.2/asp);}
+const MIN_DIST=32, maxDist=()=>2.5*homeDist();
 function defaultView(smoothReset){
-  cam.az=0; cam.el=st.pose==='lying'?0.52:0.75; const st_=$('#stage');const asp=st_.clientWidth/Math.max(1,st_.clientHeight);const dd=Math.max(60,8.4*ringInfo.rout)*Math.max(1,1.2/asp);cam.dgoal=dd;if(!smoothReset)cam.dist=dd;
+  cam.az=0; cam.el=st.pose==='lying'?0.52:0.75; const dd=homeDist();cam.dgoal=dd;if(!smoothReset)cam.dist=dd;
   cam.ty=ringInfo.cy; resetAccum();
 }
-function resetAccum(){count=(CUT.active&&!CUT.frozen)?Math.min(count,CUT.keep):0;}
+/* orbit camera about the ring centre (mm): pos, forward, right, up */
+function getCamera(){
+  const d=cam.dist,pivot=[0,ringInfo.cy,0],el=cam.el,ce=Math.cos(el);
+  const pos=[pivot[0]+d*Math.sin(cam.az)*ce,pivot[1]+d*Math.sin(el),pivot[2]+d*Math.cos(cam.az)*ce];
+  const f=vN(vS(pivot,pos)),r=vN([-f[2],0,f[0]]),u=vX(r,f);
+  return {pos,f,r,u};
+}
+function resetAccum(){count=0;}
 function sizeTargets(){
   const stage=$('#stage'); const cw=stage.clientWidth, ch=stage.clientHeight;
   const dpr=Math.min(window.devicePixelRatio||1,1.5);
-  let sc=((draft||st.turn)&&cam.dist<540)?0.5:1; sc*=dpr;
+  let sc=(draft||st.turn)?0.5:1; sc*=dpr;
   let w=Math.max(64,Math.round(cw*sc)), h=Math.max(64,Math.round(ch*sc));
   const maxPx=1.9e6; if(w*h>maxPx){const k=Math.sqrt(maxPx/(w*h));w=Math.round(w*k);h=Math.round(h*k);}
   if(w===rw&&h===rh)return; rw=w;rh=h; canvas.width=w;canvas.height=h;
-  freeTargets(); targets=[makeTarget(w,h),makeTarget(w,h)]; cur=0; resetAccum(); if(CGL)allocCityTargets(w,h);
+  freeTargets(); targets=[makeTarget(w,h),makeTarget(w,h)]; cur=0; resetAccum();
 }
 /* ---------------------------------------------------------- build ring SDF */
 let building=false,pending=false,RING=null;
@@ -705,82 +682,56 @@ function renderPass(){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,sdfTex);gl.uniform1i(P.uSDF,0);
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,targets[cur].tex);gl.uniform1i(P.uPrev,1);
   gl.uniform2f(P.uRes,rw,rh);gl.uniform1f(P.uCount,count);gl.uniform1ui(P.uSeed,(count*2654435761+((Math.random()*4294967295)>>>0))>>>0);
-  gl.uniform1i(P.uMaxB,(draft||st.turn||CUT.active)?5:7);
+  gl.uniform1i(P.uMaxB,(draft||st.turn)?5:7);
   setU(P,'uCam',pos);setU(P,'uRight',r);setU(P,'uUp',up);setU(P,'uFwd',f);
   setU(P,'uTan',Math.tan(0.2));setU(P,'uAperture',st.dof*(cam.dist/90));setU(P,'uFocus',cam.dist);
   setU(P,'uRmid',ringInfo.rmid);setU(P,'uHalfT',ringInfo.halfT);setU(P,'uStripH',ringInfo.Hs);setU(P,'uRR',Math.min(0.34,st.thick*0.19));setU(P,'uStep',Math.min(0.4,st.thick*0.2));setU(P,'uBarT',barT());setU(P,'uGrvD',grvD());
-  setU(P,'uHeat',st.heat?1:0);gl.uniform3fv(P.uXP,CUT.xp);gl.uniformMatrix3fv(P.uXR,false,CUT.xr);gl.uniform1i(P.uNCap,CUT.nCap);if(CUT.nCap){gl.uniform4fv(P.uCapA,CUT.capA);gl.uniform4fv(P.uCapB,CUT.capB);gl.uniform3fv(P.uSkin,CUT.skin);gl.uniform3fv(P.uCloth,CUT.cloth);}gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,stressTex);gl.uniform1i(P.uStress,2);
+  setU(P,'uHeat',st.heat?1:0);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,stressTex);gl.uniform1i(P.uStress,2);
   setU(P,'uBoundR',ringInfo.boundR||ringInfo.rout+0.4);setU(P,'uBoundH',ringInfo.boundH);setU(P,'uCy',ringInfo.cy);setU(P,'uStanding',ringInfo.standing);
   setU(P,'uF0',mt.f0);setU(P,'uRough',FINISH[st.finish].r);
   setU(P,'uFloorAlb',sf.alb);setU(P,'uFloorRough',sf.rough);setU(P,'uBgLo',sf.lo);setU(P,'uBgHi',sf.hi);setU(P,'uAmb',sf.amb);setU(P,'uEnvI',sf.envI);
   gl.drawArrays(gl.TRIANGLES,0,3);cur^=1;count++;
 }
 function displayPT(){
-  const G=CGL;gl.bindFramebuffer(gl.FRAMEBUFFER,G?G.rt.pt.f:null);gl.viewport(0,0,rw,rh);gl.disable(gl.DEPTH_TEST);gl.useProgram(DISP.p);gl.bindVertexArray(G.fsVAO);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,rw,rh);gl.useProgram(DISP.p);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,targets[cur].tex);gl.uniform1i(DISP.u.uAcc,0);
   gl.uniform2f(DISP.u.uRes,rw,rh);gl.uniform1f(DISP.u.uExp,st.exposure);gl.drawArrays(gl.TRIANGLES,0,3);
 }
-let lastMix=0;
-function composite(mix){
-  const G=CGL;lastMix=mix;gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,rw,rh);gl.disable(gl.DEPTH_TEST);const P=G.progs.comp;gl.useProgram(P.p);gl.bindVertexArray(G.fsVAO);
-  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,G.rt.pt.t);gl.uniform1i(P.u.uPT,0);
-  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,G.rt.lens.t);gl.uniform1i(P.u.uCity,1);gl.uniform1f(P.u.uMix,mix);gl.drawArrays(gl.TRIANGLES,0,3);
-}
-const fmtD=mm=>mm<1000?`${Math.round(mm)} mm`:`${(mm/1000).toFixed(mm<10000?1:0)} m`;
-let last=performance.now(),dtAcc=0,dtN=0;
-let revealed=false,lastDist=0;
+let last=performance.now(),dtAcc=0,dtN=0,fc=0;
 function frame(now){
   requestAnimationFrame(frame);
   const dt=Math.min(0.05,(now-last)/1000);last=now;
-  if(building||!targets[0]||!CGL)return;
-  cutTick(dt*CUT.dtScale);
+  if(building||!targets[0])return;
   const prevD=cam.dist;cam.dist=Math.exp(lerp(Math.log(cam.dist),Math.log(cam.dgoal),1-Math.exp(-dt*8)));
   if(Math.abs(Math.log(cam.dist/prevD))>1e-4)resetAccum();
   if(Math.abs(Math.log(cam.dgoal/cam.dist))>0.004)bump();
   if(st.turn&&!interacting){cam.az+=dt*0.35;resetAccum();}
-  const tC=smooth(130,520,cam.dist),ptOn=tC<0.999,cityOn=tC>0.001;
-  if(ptOn&&(count<maxSamples||tC>0)){
-    if(count<maxSamples){
-      dtAcc+=dt*1000;dtN++;
-      if(dtN>=12){const a=dtAcc/dtN;dtAcc=0;dtN=0;if(a<19&&passes<10)passes++;else if(a>30&&passes>1)passes--;}
-      const np=(draft||st.turn||CUT.active)?1:passes;
-      for(let i=0;i<np&&count<maxSamples;i++)renderPass();
-      displayPT();
-    }
+  if(count<maxSamples){
+    dtAcc+=dt*1000;dtN++;
+    if(dtN>=12){const a=dtAcc/dtN;dtAcc=0;dtN=0;if(a<19&&passes<10)passes++;else if(a>30&&passes>1)passes--;}
+    const np=(draft||st.turn)?1:passes;
+    for(let i=0;i<np&&count<maxSamples;i++)renderPass();
+    displayPT();
   }
-  let info=null;
-  if(cityOn){if(!revealed&&tC>0.2){revealed=true;const cy=crowd.cyclist;if(cy){cy.active=true;cy.dir=1;cy.x=-30;cy.z=CITY.laneE;cy.vx=6.5;cy.vz=0;cy.target=7.4;}}
-    info=renderCity(dt,tC);}
-  composite(tC);fc++;
+  fc++;
   /* HUD */
-  const far=cam.dist>1500;
-  $('#spp').textContent=far?`Camera ${fmtD(cam.dist)} from the ring`:(ptOn?(count>=maxSamples?`Converged · ${count} samples`:`Path tracing · ${count} samples`):`Camera ${fmtD(cam.dist)} from the ring`);
-  const hudL=$('.hud .l');hudL.style.opacity=1-smooth(900,3000,cam.dist);
-  const hint=$('#zoomHint');hint.style.opacity=(!zoomed&&cam.dist<130&&performance.now()>1800)?1:0;
-  const tag=$('#ringTag');
-  if(info&&cam.dist>2200&&!CUT.active){const W=$('#stage').clientWidth,Hh=$('#stage').clientHeight;
-    const pr=lensProject([0,ringInfo.cy*0.001,0],info.C,info.k,info.asp,W,Hh);
-    if(pr){tag.style.transform=`translate(${pr[0]}px,${pr[1]}px)`;tag.style.opacity=smooth(2200,6500,cam.dist);
-      const Dout=(11.63+0.8128*st.us)+2*st.thick;$('#ringTagSub').innerHTML=`Ø ${(11.63+0.8128*st.us).toFixed(1)} mm — actual size.<br>${Math.round(1720/Dout)}× smaller than a person.`;tag.classList.toggle('left',pr[0]>W*0.6);}
-    else tag.style.opacity=0;}
-  else tag.style.opacity=0;
+  $('#spp').textContent=count>=maxSamples?`Converged · ${count} samples`:`Path tracing · ${count} samples`;
 }
-let zoomed=false,fc=0;
 /* -------------------------------------------------------------- interaction */
 function bump(){interacting=true;if(!draft){draft=true;sizeTargets();}clearTimeout(idleTimer);
   idleTimer=setTimeout(()=>{interacting=false;draft=false;sizeTargets();resetAccum();},260);resetAccum();}
 const ptrs=new Map();let pinch0=0,dist0=0;
-canvas.addEventListener('pointerdown',e=>{if(CUT.active)return;canvas.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch0=Math.hypot(a[0]-b[0],a[1]-b[1]);dist0=cam.dgoal;}});
 canvas.addEventListener('pointermove',e=>{
-  if(CUT.active||!ptrs.has(e.pointerId))return; const p=ptrs.get(e.pointerId);
+  if(!ptrs.has(e.pointerId))return; const p=ptrs.get(e.pointerId);
   if(ptrs.size===1){cam.az-=(e.clientX-p[0])*0.006;cam.el=Math.min(1.5,Math.max(0.03,cam.el+(e.clientY-p[1])*0.005));bump();}
   ptrs.set(e.pointerId,[e.clientX,e.clientY]);
-  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);cam.dist=cam.dgoal=Math.min(22000,Math.max(32,dist0*pinch0/Math.max(d,1)));zoomed=true;bump();}
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);cam.dist=cam.dgoal=Math.min(maxDist(),Math.max(MIN_DIST,dist0*pinch0/Math.max(d,1)));bump();}
 });
 const endp=e=>{ptrs.delete(e.pointerId);};
 canvas.addEventListener('pointerup',endp);canvas.addEventListener('pointercancel',endp);
-canvas.addEventListener('wheel',e=>{e.preventDefault();if(CUT.active)return;const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(22000,Math.max(32,cam.dgoal*Math.exp(dy*0.0017)));zoomed=true;bump();},{passive:false});
+canvas.addEventListener('wheel',e=>{e.preventDefault();const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(maxDist(),Math.max(MIN_DIST,cam.dgoal*Math.exp(dy*0.0017)));bump();},{passive:false});
 new ResizeObserver(()=>{rw=0;sizeTargets();}).observe($('#stage'));
 
 /* ----------------------------------------------------------------------- UI */
@@ -814,7 +765,7 @@ function buildUI(){
   $('#surface').onchange=e=>{st.surface=e.target.value;resetAccum();};
   $('#turn').onchange=e=>{st.turn=e.target.checked;rw=0;sizeTargets();resetAccum();};
   $('#resetView').onclick=()=>{defaultView(true);};
-  $('#save').onclick=()=>{composite(lastMix);canvas.toBlob(b=>{const u=URL.createObjectURL(b);const m=$('#modal');m.querySelector('img').src=u;m.style.display='flex';},'image/png');};
+  $('#save').onclick=()=>{displayPT();canvas.toBlob(b=>{const u=URL.createObjectURL(b);const m=$('#modal');m.querySelector('img').src=u;m.style.display='flex';},'image/png');};
   $('#modal').onclick=()=>{$('#modal').style.display='none';};
   initStructUI();
 }
@@ -823,9 +774,7 @@ function mark(el,k){[...el.children].forEach(b=>b.classList.toggle('on',b.datase
 /* --------------------------------------------------------------------- boot */
 (async()=>{
   await loadFonts(); buildUI(); sizeTargets();
-  try{buildStreet();initCrowd();initCityGL();rw=0;sizeTargets();}catch(e){console.error(e);fatal('Could not start the city view: '+e.message);return;}
-  window.__lettered={st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();composite(lastMix);},sizeTargets,world,crowd,step:(n,dt)=>{for(let i=0;i<n;i++)stepCrowd(dt||0.05);},zoom:(mm,az,el,pov)=>{cam.pov=pov||null;cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,cut:CUT,cutSeek};
-  $('#cutSkip').onclick=()=>{CUT.skip=true;};addEventListener('keydown',e=>{if(e.key==='Escape'&&CUT.active)CUT.skip=true;});
+  window.__lettered={st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF};
   await rebuild(); defaultView(); requestAnimationFrame(frame);
 })();
 })();
