@@ -7,7 +7,7 @@ import { Chips, Section, Segmented, Slider, Swatches, Tiles, Toggle } from '@/co
 import { Guide, type GuideStep } from '@/components/ui/Guide';
 import { formatPrice } from '@/lib/money';
 import { cleanText, FINISHES, FONTS, GAPS, METALS, RANGES, ringDiameter, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
-import { FOV_RANGE, LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
+import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
 /** Everything the Lettered engine takes: the product (see LetteredDesign) plus the studio view. */
@@ -20,6 +20,12 @@ type LetteredParams = {
 
 const fontOf = (id: string) => `"RF-${id}", system-ui, sans-serif`;
 const sizeLabel = (us: number) => `US ${us} · Ø ${ringDiameter(us).toFixed(1)} mm`;
+type TabId = 'design' | 'material' | 'fit' | 'studio' | 'share';
+const TABS: { id: TabId; label: string }[] = [
+  { id: 'design', label: 'Design' }, { id: 'material', label: 'Metal & size' }, { id: 'fit', label: 'Fit' },
+  { id: 'studio', label: 'Studio' }, { id: 'share', label: 'Share' },
+];
+const SEC_TAB: Record<string, TabId> = { word: 'design', lettering: 'design', metal: 'material', size: 'material', fit: 'fit', strength: 'fit', studio: 'studio', share: 'share' };
 const STL_QUALITY = [
   { id: '0.12', label: 'Draft' },
   { id: '0.08', label: 'Standard' },
@@ -54,17 +60,39 @@ export function LetteredPanel(p: PanelProps) {
   const size = <Slider label="Ring size" {...RANGES.us} value={v.us} onChange={(us) => p.update({ us })} display={sizeLabel(v.us)} />;
 
   if (p.phase === 'guide') {
-    const next = () => p.setStep(Math.min(3, p.step + 1));
+    const next = () => p.setStep(Math.min(4, p.step + 1));
     const steps: GuideStep[] = [
       {
         key: 'word', title: 'Your word', hint: 'A name, a date or initials. Type here, or click the letters on the ring.',
         body: (<>{word(next)}<Chips items={SUGGESTIONS} onPick={(s) => p.update({ text: s.text, repeat: !!s.repeat })} /></>),
       },
       { key: 'style', title: 'Lettering', hint: 'Pick the style of your letters.', body: fonts },
-      { key: 'metal', title: 'Metal', hint: metal ? metal.label : 'Choose your metal.', body: metals },
+      {
+        key: 'metal', title: 'Metal', hint: metal ? metal.label : 'Choose your metal.',
+        body: (<>{metals}<div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div></>),
+      },
       { key: 'size', title: 'Size', hint: 'US ring size, with the inner diameter.', body: size },
+      {
+        key: 'review', title: 'Your ring', hint: 'Made to order, cast and finished by hand.',
+        body: (
+          <div className="review">
+            <dl>
+              <div><dt>Word</dt><dd>{v.text.trim() || 'Plain band'}</dd></div>
+              <div><dt>Style</dt><dd>{FONTS.find((f) => f.id === v.font)?.label}</dd></div>
+              <div><dt>Metal</dt><dd>{metal?.label}{v.finish !== 'polished' ? `, ${v.finish}` : ''}</dd></div>
+              <div><dt>Size</dt><dd>{sizeLabel(v.us)}</dd></div>
+            </dl>
+            {p.ring && !p.ring.ok && <p className="warn">Some letters don’t touch, so this ring would come apart. Try another style.</p>}
+            <div className="buy">
+              <div className={`price${p.pricePending ? ' is-pending' : ''}`}>{p.price != null ? formatPrice(p.price) : '—'}
+                <small>{p.grams != null ? `≈ ${p.grams.toFixed(1)} g` : 'Calculating'}</small></div>
+              <button type="button" className="btn primary" disabled={!p.canBuy || p.adding} onClick={p.onAddToBag}>{p.adding ? 'Adding…' : 'Add to bag'}</button>
+            </div>
+          </div>
+        ),
+      },
     ];
-    return <Guide steps={steps} step={p.step} onStep={p.setStep} onFinish={p.finishGuide} onSkip={p.finishGuide} />;
+    return <Guide steps={steps} step={p.step} onStep={p.setStep} onFinish={p.finishGuide} onSkip={p.finishGuide} finishLabel="Explore every option" />;
   }
 
   return <FullPanel {...p} v={v} word={word()} fonts={fonts} metals={metals} size={size} metalLabel={metal?.label ?? ''} />;
@@ -78,6 +106,12 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
   const s = p.structure;
   const shankApplies = !v.repeat && r?.mode === 'shank';
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<TabId>('design');
+  useEffect(() => {
+    if (!p.focus) return;
+    const t = SEC_TAB[p.focus.section];
+    if (t) setTab(t);
+  }, [p.focus]);
   useEffect(() => {
     if (!p.focus) return;
     const el = bodyRef.current?.querySelector<HTMLElement>(`[data-sec="${p.focus.section}"]`);
@@ -116,14 +150,19 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
         <p className="product-tag">Rings built from the letters themselves</p>
       </div>
 
-      <div className="panel-body" ref={bodyRef}>
-        <Section id="word" title="Word" index={i++}>
+      <div className="tabs" role="tablist" aria-label="Options">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>
+        ))}
+      </div>
+      <div className="panel-body" ref={bodyRef} key={tab}>
+        {tab === 'design' && (<Section id="word" title="Word" index={i++}>
           {p.word}
           <Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} />
           {r && r.letterScale < 99 && <p className="note">Letters scaled to {r.letterScale}% to fit.</p>}
-        </Section>
+        </Section>)}
 
-        <Section id="lettering" title="Lettering" index={i++}>
+        {tab === 'design' && (<Section id="lettering" title="Lettering" index={i++}>
           {p.fonts}
           {v.text.trim().includes(' ') && (
             <div className="row-label">
@@ -131,23 +170,23 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
               <Segmented label="Between words" options={GAPS} value={v.gap} onChange={(gap) => p.update({ gap })} />
             </div>
           )}
-        </Section>
+        </Section>)}
 
-        <Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>
+        {tab === 'material' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>
           {p.metals}
           <div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div>
-        </Section>
+        </Section>)}
 
-        <Section id="size" title="Size" index={i++}>{p.size}</Section>
+        {tab === 'material' && (<Section id="size" title="Size" index={i++}>{p.size}</Section>)}
 
-        <Section id="fit" title="Fit" index={i++}>
+        {tab === 'fit' && (<Section id="fit" title="Fit" index={i++}>
           <Slider label="Band width" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={`${v.width.toFixed(1)} mm`} />
           <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={`${v.thick.toFixed(1)} mm`} />
           <Slider label="Back band" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={`${v.shank}%`}
             disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
-        </Section>
+        </Section>)}
 
-        <Section id="strength" title="Strength" index={i++}>
+        {tab === 'fit' && (<Section id="strength" title="Strength" index={i++}>
           <Toggle label="Reinforce thin joints" hint={barsHint} checked={v.bars} onChange={(bars) => p.update({ bars })} />
           <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
           <Toggle label="Stress preview" hint="Simulated squeeze test" checked={v.heat} onChange={(heat) => p.update({ heat })} />
@@ -162,16 +201,12 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
               <p className="fine left">Indicative only, not an engineering guarantee.</p>
             </div>
           )}
-        </Section>
+        </Section>)}
 
-        <Section id="studio" title="Studio" index={i++}>
+        {tab === 'studio' && (<Section id="studio" title="Studio" index={i++}>
           <div className="row-label">
             <span>Surface</span>
             <Swatches label="Surface" options={SURFACES} value={v.surface} onChange={(surface) => p.update({ surface })} />
-          </div>
-          <div className="row-label">
-            <span>Lens</span>
-            <Segmented label="Lens" options={LENSES} value={v.lens} onChange={(lens) => p.update({ lens })} />
           </div>
           {v.lens === 'fisheye' && (
             <Slider label="Angle of view" {...FOV_RANGE} value={v.fov} onChange={(fov) => p.update({ fov })} display={`${v.fov}°`} />
@@ -182,14 +217,12 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
           </div>
           <Slider label="Light" min={0.4} max={2.2} step={0.05} value={v.exposure} onChange={(exposure) => p.update({ exposure })} display={`${v.exposure.toFixed(2)}×`} />
           <Slider label="Focus blur" min={0} max={1.5} step={0.05} value={v.dof} onChange={(dof) => p.update({ dof })} display={v.dof === 0 ? 'Off' : v.dof.toFixed(2)} />
-          <Toggle label="Turntable" checked={v.turn} onChange={(turn) => p.update({ turn })} />
           <div className="btn-row">
-            <button type="button" className="btn sm" onClick={p.actions.resetView}>Reset view</button>
             <button type="button" className="btn sm" onClick={p.actions.saveImage}>Save image</button>
           </div>
-        </Section>
+        </Section>)}
 
-        <Section id="share" title="Share & 3D file" index={i++}>
+        {tab === 'share' && (<Section id="share" title="Share & 3D file" index={i++}>
           <div className="btn-row">
             <button type="button" className="btn sm" onClick={p.actions.copyLink}>Copy link</button>
           </div>
@@ -199,7 +232,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
           </div>
           <button type="button" className="btn sm block" disabled={stlBusy} onClick={() => p.actions.downloadSTL(+stlQ)}>{stlBusy ? 'Building…' : 'Download STL'}</button>
           <p className="note" role="status">{stlText}</p>
-        </Section>
+        </Section>)}
       </div>
 
       <div className="panel-foot">

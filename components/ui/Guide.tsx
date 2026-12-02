@@ -5,7 +5,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 export interface GuideStep { key: string; title: string; hint: string; body: ReactNode }
 
 /** One step at a time: progress, title, hint, the control, Back / Next. */
-export function Guide({ steps, step, onStep, onFinish, onSkip }: { steps: GuideStep[]; step: number; onStep: (i: number) => void; onFinish: () => void; onSkip: () => void }) {
+export function Guide({ steps, step, onStep, onFinish, onSkip, finishLabel = 'Done' }: { steps: GuideStep[]; step: number; onStep: (i: number) => void; onFinish: () => void; onSkip: () => void; finishLabel?: string }) {
   const s = steps[step];
   const last = step === steps.length - 1;
   const ref = useRef<HTMLDivElement>(null);
@@ -30,7 +30,7 @@ export function Guide({ steps, step, onStep, onFinish, onSkip }: { steps: GuideS
       </div>
       <div className="guide-nav">
         <button type="button" className="btn" disabled={step === 0} onClick={() => onStep(step - 1)}>Back</button>
-        <button type="button" className="btn primary" onClick={() => (last ? onFinish() : onStep(step + 1))}>{last ? 'See my ring' : 'Next'}</button>
+        <button type="button" className="btn primary" onClick={() => (last ? onFinish() : onStep(step + 1))}>{last ? finishLabel : 'Next'}</button>
       </div>
     </div>
   );

@@ -7,7 +7,7 @@
   --ink: #1b1a18;
   --ink-2: #5b5750;
   --ink-3: #8a857d;
-  --glass: rgba(250, 249, 247, 0.6);
+  --glass: rgba(250, 249, 247, 0.46);
   --glass-strong: rgba(252, 251, 249, 0.86);
   --glass-border: rgba(255, 255, 255, 0.62);
   --line: rgba(27, 26, 24, 0.09);
@@ -338,3 +338,24 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ─── overhaul: tabs, review step, floating view bar ─── */
+.tabs { display: flex; gap: 2px; margin: 4px 20px 0; padding: 3px; border-radius: 12px; background: var(--fill); overflow-x: auto; scrollbar-width: none; }
+.tabs button { flex: 1 0 auto; border: 0; background: transparent; color: var(--ink-2); font-size: 12.5px; padding: 7px 10px; border-radius: 9px; white-space: nowrap; transition: background-color .2s, color .2s; }
+.tabs button.on { background: var(--seg-on); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.review dl { margin: 0 0 18px; display: grid; gap: 10px; }
+.review dl div { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.review dt { color: var(--ink-2); }
+.review dd { margin: 0; text-align: right; }
+.viewbar {
+  position: fixed; z-index: 15; bottom: 22px; left: calc((100% - var(--panel-w) - var(--edge) - 24px) / 2); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px; padding: 5px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow); -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%); animation: rise .7s var(--ease) both;
+}
+.viewbar .seg { border-radius: 999px; }
+.viewbar .seg button { border-radius: 999px; padding: 7px 14px; }
+.vb-btn { border: 0; background: transparent; color: var(--ink-2); font-size: 12.5px; padding: 8px 12px; border-radius: 999px; }
+.vb-btn:hover { background: var(--fill); }
+.vb-btn.on { background: var(--seg-on); color: var(--ink); }
+.hint { bottom: 76px; }
+@media (max-width: 899px) { .viewbar { left: 50%; bottom: calc(50dvh + 22px); } .viewbar .vb-btn:last-child { display: none; } .hint { bottom: calc(50dvh + 76px); } .tabs { margin: 4px 14px 0; } }

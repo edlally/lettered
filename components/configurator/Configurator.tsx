@@ -10,7 +10,7 @@ import type { AnyRing } from '@/lib/rings/types';
 import { decodeDesign, encodeDesign } from '@/lib/share';
 import { ENGINE_VERSIONS } from '@/generated/engines';
 import { asset, DEPLOY_TARGET } from '@/lib/site';
-import { SURFACES } from '@/lib/studio';
+import { LENSES, SURFACES } from '@/lib/studio';
 import { PANELS, PART_SECTION } from './panels';
 
 /** Panel geometry. Must match --panel-w and the mobile sheet height in app/globals.css. */
@@ -396,6 +396,18 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       {full && selection && !isPhone() && (
         <div key={selection.nonce} className="part-card" style={cardPlacement(selection.bbox)} role="dialog" aria-label="Edit this part of the ring">
           <PartCard part={selection.part} params={params} update={update} ring={ring} structure={structure} editing={editing} onClose={() => closeSelection()} />
+        </div>
+      )}
+
+      {uiOn && 'lens' in params && (
+        <div className="viewbar" role="toolbar" aria-label="View">
+          <div className="seg" role="radiogroup" aria-label="Lens">
+            {LENSES.map((l) => (
+              <button key={l.id} type="button" role="radio" aria-checked={params.lens === l.id} className={params.lens === l.id ? 'on' : ''} onClick={() => update({ lens: l.id })}>{l.label}</button>
+            ))}
+          </div>
+          <button type="button" className={`vb-btn${params.turn ? ' on' : ''}`} aria-pressed={!!params.turn} onClick={() => update({ turn: !params.turn })}>Rotate</button>
+          <button type="button" className="vb-btn" onClick={actions.resetView}>Reset view</button>
         </div>
       )}
 
