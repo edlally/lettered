@@ -105,7 +105,7 @@ export const lettered: RingDefinition<LetteredDesign> = {
   tagline: 'Rings built from the letters themselves',
   engine: 'lettered.js',
   defaults: LETTERED_DEFAULTS,
-  viewDefaults: { surface: 'studio', pose: 'lying', exposure: 1, dof: 0.45, turn: false, heat: false, load: 20 },
+  viewDefaults: { surface: 'studio', pose: 'lying', exposure: 1, dof: 0.45, turn: false, heat: false, load: 20, lens: 'standard', fov: 170 },
   schema: letteredSchema,
   designKeys: ['text', 'repeat', 'font', 'gap', 'us', 'width', 'thick', 'shank', 'metal', 'finish', 'bars', 'bevel'],
   describe(d) {

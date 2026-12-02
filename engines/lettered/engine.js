@@ -30,7 +30,7 @@ async function loadFonts(){
 }
 /* ---------------------------------------------------------------- state */
 const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',us:7,width:7,thick:1.8,shank:45,
-  metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,turn:false,bars:true,bevel:true,heat:false,load:20};
+  metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,turn:false,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170};
 const METALS={
   yellow:{n:'Yellow gold',f0:[1.0,0.74,0.30],yld:170,dens:15.6,c:'linear-gradient(135deg,#ffe9a8,#d9a63a 55%,#8f661b)'},
   rose:{n:'Rose gold',f0:[0.95,0.55,0.42],yld:190,dens:15.0,c:'linear-gradient(135deg,#ffd9c9,#d89480 55%,#8f5444)'},
@@ -248,7 +248,7 @@ const FS_PT=`#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D uSDF; uniform sampler2D uPrev;
 uniform vec2 uRes; uniform float uCount; uniform uint uSeed; uniform int uMaxB;
-uniform vec3 uCam,uRight,uUp,uFwd; uniform float uTan,uAperture,uFocus; uniform vec2 uShift;
+uniform vec3 uCam,uRight,uUp,uFwd; uniform float uTan,uAperture,uFocus; uniform vec2 uShift; uniform float uFishF,uFishMix,uFishEdge,uFogD;
 uniform float uStep,uRmid,uHalfT,uStripH,uRR,uBoundR,uBoundH,uCy,uStanding,uBarT,uHeat,uGrvD;
 uniform sampler2D uStress;
 uniform vec3 uF0; uniform float uRough;
@@ -362,7 +362,7 @@ vec3 trace(vec3 ro,vec3 rd){
     float tF=rd.y<-1e-5?-ro.y/rd.y:1e9;
     if(tR>=1e8&&tF>=1e8){ L+=T*(b==0?bgc:envMap(rd)); break; }
     vec3 p,N; bool floorHit=tF<tR;
-    if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0)fog=1.0-exp(-tF/650.0);}
+    if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0)fog=1.0-exp(-tF/uFogD);}
     else{p=ro+rd*tR;N=nR;}
     vec3 V=-rd; if(dot(N,V)<0.0)N=-N;
     vec3 tt,bt; basis(N,tt,bt);
@@ -400,13 +400,30 @@ void main(){
   vec2 jit=vec2(rnd(),rnd());
   vec2 ndc=((gl_FragCoord.xy+jit)-0.5*uRes)/(0.5*uRes.y)-uShift;
   vec3 rd=normalize(uFwd+ndc.x*uTan*uRight+ndc.y*uTan*uUp);
+  float lensW=1.0;
+  if(uFishMix>0.0){
+    /* Fisheye: equisolid-angle projection r = 2f·sin(θ/2), as used by most real full-frame fisheyes, traced per ray.
+       Like a real lens the corners are a little softer (larger sampling footprint) and darker (natural falloff, held at
+       the visible corners). Beyond 175° from the axis (only ever under the page's UI) the angle is held, so nothing goes
+       black. uFishMix blends from the standard lens. */
+    vec2 c0=(gl_FragCoord.xy-0.5*uRes)/(0.5*uRes.y)-uShift;
+    float th0=2.0*asin(min(length(c0)/(2.0*uFishF),1.0));
+    vec2 q=c0+(jit-0.5)*(1.0+1.6*th0*th0*0.405)/(0.5*uRes.y);
+    float rq=length(q),sq=min(rq/(2.0*uFishF),0.99905);
+    float th=2.0*asin(sq); vec2 d2=rq>1e-7?q/rq:vec2(0.0);
+    vec3 rf=uFwd*cos(th)+(uRight*d2.x+uUp*d2.y)*sin(th);
+    rd=normalize(mix(rd,rf,uFishMix));
+    lensW=mix(1.0,pow(cos(0.5*min(th,uFishEdge)),2.2),uFishMix);
+  }
   vec3 ro=uCam;
   if(uAperture>0.0){
-    vec3 fp=ro+rd*(uFocus/dot(rd,uFwd));
+    float fd=uFocus/dot(rd,uFwd);
+    if(uFishMix>0.0)fd=mix(uFocus/max(dot(rd,uFwd),0.05),uFocus,uFishMix);   /* spherical focus surface for wide rays */
+    vec3 fp=ro+rd*fd;
     float r=sqrt(rnd())*uAperture,a=2.0*PI*rnd();
     ro+=uRight*r*cos(a)+uUp*r*sin(a); rd=normalize(fp-ro);
   }
-  vec3 c=trace(ro,rd);
+  vec3 c=trace(ro,rd)*lensW;
   vec3 prev=uCount>0.0?texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb:vec3(0.0);
   outc=vec4(prev+(c-prev)/(uCount+1.0),1.0);
 }`;
@@ -458,9 +475,21 @@ function freeArea(){const W=Math.max(1,canvas.clientWidth),H=Math.max(1,canvas.c
   return {W,H,w:Math.max(1,W-insets.left-insets.right),h:Math.max(1,H-insets.top-insets.bottom)};}
 function shiftNDC(){const a=freeArea();return [(insets.left+a.w/2-a.W/2)/(0.5*a.H),-(insets.top+a.h/2-a.H/2)/(0.5*a.H)];}
 /* home distance frames the whole ring in the free area (further back on narrow areas); zoom runs from 32 mm to 2.5x home */
-function homeDist(){const a=freeArea();const asp=a.w/a.h;return Math.max(60,8.4*ringInfo.rout)*Math.max(1,1.2/asp)*(a.H/a.h);}
+function homeDist(){if(st.lens==='fisheye')return fishHome();const a=freeArea();const asp=a.w/a.h;return Math.max(60,8.4*ringInfo.rout)*Math.max(1,1.2/asp)*(a.H/a.h);}
 let userZoomed=false;
-const MIN_DIST=32, maxDist=()=>2.5*homeDist();
+const minDist=()=>st.lens==='fisheye'?Math.max(14,1.25*ringBound()):32, maxDist=()=>2.5*homeDist();
+/* ---- fisheye lens (st.lens) ----
+   Focal length f in NDC units (canvas half-height = 1), chosen so the free area's diagonal spans st.fov degrees.
+   The camera moves in close, as with a real fisheye. */
+let fishMix=0;
+const ringBound=()=>Math.hypot(ringInfo.rout,ringInfo.Hs/2);
+function fishGeom(){const a=freeArea(),u=0.5*a.H;
+  const hd=Math.hypot(a.w/2,a.h/2)/u,f=hd/(2*Math.sin(st.fov*Math.PI/720));
+  return {f,edge:st.fov*Math.PI/360,u,a};}
+function fishHome(){const g=fishGeom();
+  const rt=0.5*Math.min(g.a.h,g.a.w)/(2*g.u);                         /* the ring fills about half the free area */
+  const al=2*Math.asin(Math.min(0.99,rt/(2*g.f)));
+  return Math.max(minDist(),ringBound()/Math.sin(al));}
 function defaultView(smoothReset){
   cam.az=0; cam.el=st.pose==='lying'?0.52:0.75; const dd=homeDist();cam.dgoal=dd;if(!smoothReset)cam.dist=dd;
   cam.ty=ringInfo.cy; resetAccum();
@@ -527,7 +556,10 @@ function renderPass(){
   gl.uniform2f(P.uRes,rw,rh);gl.uniform1f(P.uCount,count);gl.uniform1ui(P.uSeed,(count*2654435761+((Math.random()*4294967295)>>>0))>>>0);
   gl.uniform1i(P.uMaxB,(draft||st.turn)?5:7);
   setU(P,'uCam',pos);setU(P,'uRight',r);setU(P,'uUp',up);setU(P,'uFwd',f);
-  setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uAperture',st.dof*(cam.dist/90));setU(P,'uFocus',cam.dist);
+  setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',cam.dist);
+  if(fishMix>0){const g=fishGeom();setU(P,'uFishF',g.f);setU(P,'uFishEdge',g.edge);setU(P,'uAperture',st.dof*(cam.dist/90)*lerp(1,g.f*Math.tan(0.2),fishMix));}
+  else setU(P,'uAperture',st.dof*(cam.dist/90));
+  setU(P,'uFishMix',fishMix);setU(P,'uFogD',fishMix>0?lerp(650,240,fishMix):650);   /* fisheye: floor melts into the backdrop sooner, like a studio sweep */
   setU(P,'uRmid',ringInfo.rmid);setU(P,'uHalfT',ringInfo.halfT);setU(P,'uStripH',ringInfo.Hs);setU(P,'uRR',Math.min(0.34,st.thick*0.19));setU(P,'uStep',Math.min(0.4,st.thick*0.2));setU(P,'uBarT',barT());setU(P,'uGrvD',grvD());
   setU(P,'uHeat',st.heat?1:0);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,stressTex);gl.uniform1i(P.uStress,2);
   setU(P,'uBoundR',ringInfo.boundR||ringInfo.rout+0.4);setU(P,'uBoundH',ringInfo.boundH);setU(P,'uCy',ringInfo.cy);setU(P,'uStanding',ringInfo.standing);
@@ -550,6 +582,8 @@ function frame(now){
   if(Math.abs(Math.log(cam.dist/prevD))>1e-4)resetAccum();
   if(Math.abs(Math.log(cam.dgoal/cam.dist))>0.004)bump();
   if(st.turn&&!interacting){cam.az+=dt*0.35;resetAccum();}
+  const fishGoal=st.lens==='fisheye'?1:0;
+  if(fishMix!==fishGoal){fishMix+=(fishGoal-fishMix)*(1-Math.exp(-dt*5));if(Math.abs(fishGoal-fishMix)<1e-3)fishMix=fishGoal;resetAccum();bump();}
   if(count<maxSamples){
     dtAcc+=dt*1000;dtN++;
     if(dtN>=12){const a=dtAcc/dtN;dtAcc=0;dtN=0;if(a<19&&passes<10)passes++;else if(a>30&&passes>1)passes--;}
@@ -570,22 +604,22 @@ canvas.addEventListener('pointermove',e=>{
   if(!ptrs.has(e.pointerId))return; const p=ptrs.get(e.pointerId);
   if(ptrs.size===1){cam.az-=(e.clientX-p[0])*0.006;cam.el=Math.min(1.5,Math.max(0.03,cam.el+(e.clientY-p[1])*0.005));bump();}
   ptrs.set(e.pointerId,[e.clientX,e.clientY]);
-  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);cam.dist=cam.dgoal=Math.min(maxDist(),Math.max(MIN_DIST,dist0*pinch0/Math.max(d,1)));userZoomed=true;bump();}
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);cam.dist=cam.dgoal=Math.min(maxDist(),Math.max(minDist(),dist0*pinch0/Math.max(d,1)));userZoomed=true;bump();}
 },on);
 const endp=e=>{ptrs.delete(e.pointerId);};
 canvas.addEventListener('pointerup',endp,on);canvas.addEventListener('pointercancel',endp,on);
-canvas.addEventListener('wheel',e=>{e.preventDefault();const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(maxDist(),Math.max(MIN_DIST,cam.dgoal*Math.exp(dy*0.0017)));userZoomed=true;bump();emit('interact',{kind:'zoom'});},{passive:false,signal:ac.signal});
+canvas.addEventListener('wheel',e=>{e.preventDefault();const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(maxDist(),Math.max(minDist(),cam.dgoal*Math.exp(dy*0.0017)));userZoomed=true;bump();emit('interact',{kind:'zoom'});},{passive:false,signal:ac.signal});
 const ro=new ResizeObserver(()=>{rw=0;sizeTargets();if(!userZoomed&&RING)cam.dgoal=homeDist();});ro.observe(canvas);
 
 /* ---------------------------------------------------------------------- API */
-const NUM={us:[3,14,0.5],width:[4,12,0.5],thick:[1.2,3.2,0.1],shank:[15,100,5],load:[5,80,5],exposure:[0.4,2.2,0.05],dof:[0,1.5,0.05]};
-const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing']};
+const NUM={us:[3,14,0.5],width:[4,12,0.5],thick:[1.2,3.2,0.1],shank:[15,100,5],load:[5,80,5],exposure:[0.4,2.2,0.05],dof:[0,1.5,0.05],fov:[120,180,5]};
+const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing'],lens:['standard','fisheye']};
 const BOOL=['repeat','turn','bars','bevel','heat'];
 const cleanText=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9 &+\-#'\/@$]/g,'').slice(0,24);
 const snap=(v,[lo,hi,stp])=>{v=Math.min(hi,Math.max(lo,+v));return +(Math.round((v-lo)/stp)*stp+lo).toFixed(4);};
 /* write a patch into st; returns what has to happen next (geometry delay, pose change, …) */
 function applyPatch(patch){
-  const r={geo:-1,pose:false,stress:false,accum:false,turn:false};
+  const r={geo:-1,pose:false,stress:false,accum:false,turn:false,lens:false};
   for(const [k,v] of Object.entries(patch||{})){
     let nv;
     if(k==='text')nv=cleanText(v);
@@ -601,6 +635,7 @@ function applyPatch(patch){
     else if(k==='pose')r.pose=true;
     else if(k==='metal'||k==='load'){r.stress=true;r.accum=true;}
     else if(k==='turn')r.turn=true;
+    else if(k==='lens'||k==='fov')r.lens=true;
     else r.accum=true;                                   /* finish, surface, exposure, dof, heat */
   }
   return r;
@@ -611,7 +646,8 @@ function set(patch){
   if(r.pose){userZoomed=false;clearTimeout(rbTimer);rebuild().then(()=>defaultView());}
   else if(r.geo>=0)scheduleRebuild(r.geo);
   if(r.stress&&typeof applyStress==='function')applyStress();
-  if(r.accum||r.turn)resetAccum();
+  if(r.lens){userZoomed=false;if(RING)cam.dgoal=homeDist();}
+  if(r.accum||r.turn||r.lens)resetAccum();
   return Object.assign({},st);
 }
 function setInsets(o){
@@ -641,7 +677,7 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
   dispose};
 
 /* --------------------------------------------------------------------- boot */
-applyPatch(host.initial);setInsets(host.insets);
+applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
 window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF};
 mounted=true;
 (async()=>{

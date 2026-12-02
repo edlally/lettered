@@ -6,7 +6,7 @@ import { Chips, Section, Segmented, Slider, Swatches, Tiles, Toggle } from '@/co
 import { Guide, type GuideStep } from '@/components/ui/Guide';
 import { formatPrice } from '@/lib/money';
 import { cleanText, FINISHES, FONTS, GAPS, METALS, RANGES, ringDiameter, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
-import { POSES, SURFACES, type SurfaceId } from '@/lib/studio';
+import { FOV_RANGE, LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
 /** Everything the Lettered engine takes: the product (see LetteredDesign) plus the studio view. */
@@ -14,6 +14,7 @@ type LetteredParams = {
   text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; us: number; width: number; thick: number; shank: number;
   metal: Id<typeof METALS>; finish: Id<typeof FINISHES>; bars: boolean; bevel: boolean;
   surface: SurfaceId; pose: Id<typeof POSES>; exposure: number; dof: number; turn: boolean; heat: boolean; load: number;
+  lens: Id<typeof LENSES>; fov: number;
 };
 
 const fontOf = (id: string) => `"RF-${id}", system-ui, sans-serif`;
@@ -157,6 +158,13 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
             <span>Surface</span>
             <Swatches label="Surface" options={SURFACES} value={v.surface} onChange={(surface) => p.update({ surface })} />
           </div>
+          <div className="row-label">
+            <span>Lens</span>
+            <Segmented label="Lens" options={LENSES} value={v.lens} onChange={(lens) => p.update({ lens })} />
+          </div>
+          {v.lens === 'fisheye' && (
+            <Slider label="Angle of view" {...FOV_RANGE} value={v.fov} onChange={(fov) => p.update({ fov })} display={`${v.fov}°`} />
+          )}
           <div className="row-label">
             <span>Pose</span>
             <Segmented label="Pose" options={POSES} value={v.pose} onChange={(pose) => p.update({ pose })} />

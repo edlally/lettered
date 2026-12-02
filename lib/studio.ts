@@ -7,6 +7,13 @@ export const SURFACES = [
 ] as const;
 export type SurfaceId = (typeof SURFACES)[number]['id'];
 
+/** Camera lenses. The fisheye is an equisolid-angle projection traced per ray (see the engine HANDOFF §5.3). */
+export const LENSES = [
+  { id: 'standard', label: 'Standard' },
+  { id: 'fisheye', label: 'Fisheye' },
+] as const;
+export const FOV_RANGE = { min: 120, max: 180, step: 5 } as const;
+
 export const POSES = [
   { id: 'lying', label: 'Flat' },
   { id: 'standing', label: 'Standing' },
