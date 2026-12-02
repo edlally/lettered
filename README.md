@@ -7,11 +7,41 @@ A shop where customers design a procedural ring, watch it change live, and buy i
 - **Guided first.** The ring is shown on its own, then the panel walks through word → lettering → metal → size, then opens every option: fit, strength, studio, share link, STL.
 - **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The server re-validates and re-prices every design before payment.
 
+## See it live on your computer (one-time setup)
+
+You need [Git](https://git-scm.com/downloads) and [Node.js](https://nodejs.org) 20.9 or newer. Then, once:
+
+```bash
+git clone https://github.com/edlally/lettered.git
+cd lettered
+npm install
+npm run live
+```
+
+Open http://localhost:3000 and leave the terminal running. `npm run live` checks GitHub every 20 seconds: when a new version is pushed, it pulls it (installing new packages if needed) and the open page updates by itself. Stop it with Ctrl+C; next time just `cd lettered` and `npm run live` again.
+
+## Going back to an earlier version
+
+Every version is a commit, and each milestone has a tag:
+
+| Tag | What it is |
+|---|---|
+| `v0-original` | your original single-file upload |
+| `v1-nextjs` | the configurator wrapped in Next.js |
+| `v2-no-street` | street scene and cutscene removed |
+| `v3-shop` | the shop site: floating panel, guided steps, bag, checkout |
+| `v4-fisheye` | fisheye lens |
+| `v5-3d-editing` | editing the ring in 3D, textured floor |
+| `v6-guide-editing` | 3D editing from the first guided step |
+
+To look at an old version: stop the site (Ctrl+C), run `git switch --detach v4-fisheye` (any tag), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
+
 ## Run it
 
 ```bash
 npm install
-npm run dev            # http://localhost:3000 (assembles the ring engines first)
+npm run dev            # http://localhost:3000, live reload (ring-engine changes are rebuilt and hot-swapped)
+npm run live           # the same, and it pulls new versions from GitHub every 20 s
 npm run build          # production build (what Vercel runs)
 npm start              # serve the production build
 npm run build:static   # static preview export in out/ (no server: checkout switched off)
