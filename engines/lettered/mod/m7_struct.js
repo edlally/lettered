@@ -1,0 +1,481 @@
+/* =====================================================================================
+   Structure: weak-joint detection + inset bars, FEA stress heatmap, watertight STL export
+   (shares the IIFE scope of the page: st, RING, METALS, gl, stressTex ...)
+   ===================================================================================== */
+
+/* ---------------------------------------------------------------- joints + bars */
+function glyphRuns(rec){
+  if(rec.runR)return;
+  const d=rec.ctx.getImageData(0,0,rec.w,rec.h).data;rec.runR=new Int32Array(rec.h);rec.runL=new Int32Array(rec.h);
+  for(let y=0;y<rec.h;y++){const o=y*rec.w*4,r=rec.right[y],l=rec.left[y];if(r<0)continue;
+    let n=0;for(let x=r-1;x>=0;x--){if(d[o+x*4+3]>=128)n++;else break;}rec.runR[y]=n;
+    n=0;for(let x=l;x<rec.w;x++){if(d[o+x*4+3]>=128)n++;else break;}rec.runL[y]=n;}
+}
+/* Every neighbouring pair of glyphs is a joint. A joint is "weak" when the two letters only kiss over a short run of rows.
+   For each weak joint we look for a band of rows well away from the contact patch (the opposite side on the height axis,
+   where there is open space and no material) and bridge it with a thin bar that sinks into both letters. */
+function analyseJoints(g,plan,inst,W){
+  const out=[];if(plan.mode==='plain'||inst.length<1)return out;
+  const ppm=g.ppm,capPx=plan.cap,capMM=capPx/ppm;
+  const pairs=[];for(let i=0;i<inst.length-1;i++)pairs.push([inst[i],inst[i+1]]);
+  if(plan.mode==='cyc')pairs.push([inst[inst.length-1],Object.assign({},inst[0],{X:inst[0].X+W})]);
+  const hbMM=Math.max(0.7,Math.min(1.0,0.12*capMM)),hbPx=Math.max(3,Math.round(hbMM*ppm)),anchPx=0.55*ppm;
+  for(const [A,B] of pairs){
+    glyphRuns(A.rec);glyphRuns(B.rec);
+    const h=A.rec.h,xa=new Float32Array(h),xb=new Float32Array(h),ra=new Float32Array(h),rb=new Float32Array(h),ok=new Uint8Array(h);
+    for(let r=0;r<h;r++){const la=A.rec.right[r],lb=B.rec.left[r];if(la<0||lb<0)continue;ok[r]=1;
+      xa[r]=A.X+la*A.s;xb[r]=B.X+lb*B.s;ra[r]=A.rec.runR[r]*A.s;rb[r]=B.rec.runL[r]*B.s;}
+    let cnt=0,sum=0,xs=0,minGap=1e9;
+    for(let r=0;r<h;r++)if(ok[r]){const gp=xb[r]-xa[r];if(gp<minGap)minGap=gp;if(gp<=0.75){cnt++;sum+=r;xs+=(xa[r]+xb[r])/2;}}
+    const rc=cnt?sum/cnt:null,contactMM=cnt/ppm;
+    /* vertical seam: the mid-line of every contiguous run of rows where the two glyphs are fused */
+    const seam=[],minRun=Math.max(3,Math.round(0.9*ppm)),ext=0.2*ppm;let run=null;
+    const flush=()=>{if(run&&run.length>=minRun){const a=run[0],b=run[run.length-1];seam.push([[a[0],a[1]-ext],...run,[b[0],b[1]+ext]]);}run=null;};
+    for(let r=0;r<h;r++){if(ok[r]&&xb[r]-xa[r]<=0.75){(run||(run=[])).push([(xa[r]+xb[r])/2,A.Y+r+0.5]);}else flush();}flush();
+    const jt={seam:seam.length?seam:null,a:A.rec.ch,b:B.rec.ch,x:cnt?xs/cnt:(B.X+B.rec.minL*B.s),contactMM,weak:contactMM<0.34*capMM,bar:null,barMM:0};
+    if(jt.weak){
+      const tryBand=(minMeat,aMax)=>{let best=null;
+        for(let s0=0;s0+hbPx<h;s0++){
+          let good=true,xl=1e9,xr=-1e9,aM=1e9,bM=1e9;
+          for(let r=s0;r<s0+hbPx;r++){if(!ok[r]){good=false;break;}xl=Math.min(xl,xa[r]);xr=Math.max(xr,xb[r]);aM=Math.min(aM,ra[r]);bM=Math.min(bM,rb[r]);}
+          if(!good||aM<minMeat*ppm||bM<minMeat*ppm)continue;
+          const aE=Math.min(aMax,aM*0.85),bE=Math.min(aMax,bM*0.85),L=(xr+bE)-(xl-aE);
+          const d=rc==null?0.5:Math.abs(s0+hbPx/2-rc)/capPx;
+          const score=Math.min(d,0.5)*2-0.9*Math.min(2,L/ppm/(0.5*capMM));
+          if(!best||score>best.score)best={score,s0,x0:xl-aE,x1:xr+bE};
+        }return best;};
+      const best=tryBand(0.35,anchPx)||tryBand(0.15,0.3*ppm);
+      if(best){jt.bar={x0:best.x0,x1:best.x1,y0:A.Y+best.s0,y1:A.Y+best.s0+hbPx};jt.barMM=(best.x1-best.x0)/ppm;jt.barRow=best.s0+hbPx/2;}
+    }
+    out.push(jt);
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------------- JS twin of the shader's ring SDF */
+function sdTri(px,py,D){const ax=-0.62*(D+1),ay=-1,bx=0.62*(D+1),by=-1,cx=0,cy=D;
+  const e=[[bx-ax,by-ay],[cx-bx,cy-by],[ax-cx,ay-cy]],P=[[ax,ay],[bx,by],[cx,cy]];
+  const sg=Math.sign(e[0][0]*e[2][1]-e[0][1]*e[2][0]);let dd=1e18,ss=1e18;
+  for(let i=0;i<3;i++){const vx=px-P[i][0],vy=py-P[i][1],ex=e[i][0],ey=e[i][1],t=Math.min(1,Math.max(0,(vx*ex+vy*ey)/(ex*ex+ey*ey))),qx=vx-ex*t,qy=vy-ey*t,d2=qx*qx+qy*qy,cr=sg*(vx*ey-vy*ex);
+    if(d2<dd){dd=d2;}if(cr<ss)ss=cr;}
+  return -Math.sqrt(dd)*Math.sign(ss);}
+function makeSDF(R){
+  const {data,W,H,Hs,rmid,rin}=R;
+  const uRR=Math.min(0.34,st.thick*0.19),halfT=st.thick/2,step=Math.min(0.4,st.thick*0.2),bt=barT(),gd=grvD();
+  const Q=new Float64Array(4);
+  function planAt(u,y,out){
+    u-=Math.floor(u);let v=0.5-y/Hs;v=v<0?0:v>1?1:v;
+    const fx=u*W-0.5,fy=v*H-0.5;let x0=Math.floor(fx),y0=Math.floor(fy);const tx=fx-x0,ty=fy-y0;
+    let x1=x0+1;x0=((x0%W)+W)%W;x1=((x1%W)+W)%W;let y1=y0+1;y0=y0<0?0:y0>=H?H-1:y0;y1=y1<0?0:y1>=H?H-1:y1;
+    const i00=(y0*W+x0)*4,i10=(y0*W+x1)*4,i01=(y1*W+x0)*4,i11=(y1*W+x1)*4;
+    const ex=Math.max(Math.abs(y)-0.5*Hs,0);
+    for(let c=0;c<4;c++){const a=data[i00+c]+(data[i10+c]-data[i00+c])*tx,b=data[i01+c]+(data[i11+c]-data[i01+c])*tx;out[c]=a+(b-a)*ty+ex;}
+  }
+  function combine(s,r){
+    const sc=r<rmid?r/rmid:1;
+    const qy=Math.abs(r-rmid)-halfT+uRR,qb=Math.abs(r-(rmid-0.5*step))-(halfT-0.5*step)+uRR,qbar=Math.abs(r-(rin+0.5*bt))-0.5*bt+uRR;
+    let best=1e9;
+    for(let c=0;c<4;c++){if(c===1)continue;const qx=s[c]*sc+uRR,qv=c===0?qy:c===2?qbar:qb;const mx=qx>0?qx:0,my=qv>0?qv:0;
+      const d=Math.sqrt(mx*mx+my*my)+Math.min(Math.max(qx,qv),0)-uRR;if(d<best)best=d;}
+    if(gd>0){const tf=Math.min(1,Math.max(0,(-s[0]*sc-0.06)/0.36)),gD=gd*tf*tf*(3-2*tf);if(gD>0.004){const dg=sdTri(Math.max(s[1]*sc,0),rmid+halfT-r,gD);if(-dg>best)best=-dg;}}
+    return best;
+  }
+  function sdfAt(x,y,z){const r=Math.hypot(x,z),a=Math.atan2(x,z);planAt(a/(2*Math.PI)+0.5,y,Q);return combine(Q,r);}
+  return {planAt,combine,sdfAt,uRR,halfT,step,bt};
+}
+
+/* ---------------------------------------------------------------- FEA (plane-stress, Wilson Q4, periodic) */
+function femSolve(M){
+  const {nx,nz,te,maxIter,tol}=M;const nu=0.3,cc=1/(1-nu*nu);
+  const D=[cc,cc*nu,0,cc*nu,cc,0,0,0,cc*(1-nu)/2];
+  const gp=[-1/Math.sqrt(3),1/Math.sqrt(3)];
+  const dNxi=(xi,eta)=>[-(1-eta)/4,(1-eta)/4,(1+eta)/4,-(1+eta)/4],dNeta=(xi,eta)=>[-(1-xi)/4,-(1+xi)/4,(1+xi)/4,(1-xi)/4];
+  const Bm=(xi,eta)=>{const dx=dNxi(xi,eta),dy=dNeta(xi,eta),B=new Float64Array(24);
+    for(let a=0;a<4;a++){B[0*8+2*a]=2*dx[a];B[1*8+2*a+1]=2*dy[a];B[2*8+2*a]=2*dy[a];B[2*8+2*a+1]=2*dx[a];}return B;};
+  const Gm=(xi,eta)=>{const G=new Float64Array(12);G[0*4+0]=-4*xi;G[1*4+3]=-4*eta;G[2*4+1]=-4*eta;G[2*4+2]=-4*xi;return G;};
+  const mulD=(B,cols)=>{const o=new Float64Array(3*cols);for(let c=0;c<cols;c++)for(let i=0;i<3;i++){let s=0;for(let k=0;k<3;k++)s+=D[i*3+k]*B[k*cols+c];o[i*cols+c]=s;}return o;};
+  const Kuu=new Float64Array(64),Kua=new Float64Array(32),Kaa=new Float64Array(16),f0=new Float64Array(8);
+  const Bg=[],Gg=[];
+  for(const xi of gp)for(const eta of gp){const B=Bm(xi,eta),G=Gm(xi,eta),DB=mulD(B,8),DG=mulD(G,4);Bg.push(B);Gg.push(G);
+    for(let a=0;a<8;a++){for(let b=0;b<8;b++){let s=0;for(let k=0;k<3;k++)s+=B[k*8+a]*DB[k*8+b];Kuu[a*8+b]+=s/4;}
+      for(let b=0;b<4;b++){let s=0;for(let k=0;k<3;k++)s+=B[k*8+a]*DG[k*4+b];Kua[a*4+b]+=s/4;}
+      f0[a]+=(B[0*8+a]*D[0]+B[1*8+a]*D[3]+B[2*8+a]*D[6])/4;}
+    for(let a=0;a<4;a++)for(let b=0;b<4;b++){let s=0;for(let k=0;k<3;k++)s+=G[k*4+a]*DG[k*4+b];Kaa[a*4+b]+=s/4;}}
+  /* invert Kaa (4x4) */
+  const inv=(()=>{const n=4,A=Array.from({length:n},(_,i)=>Array.from({length:2*n},(_,j)=>j<n?Kaa[i*n+j]:(j-n===i?1:0)));
+    for(let i=0;i<n;i++){let p=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[p][i]))p=r;[A[i],A[p]]=[A[p],A[i]];const d=A[i][i];for(let j=0;j<2*n;j++)A[i][j]/=d;
+      for(let r=0;r<n;r++)if(r!==i){const f=A[r][i];for(let j=0;j<2*n;j++)A[r][j]-=f*A[i][j];}}
+    return A.map(r=>r.slice(n));})();
+  const Cmat=new Float64Array(32); /* Kaa^-1 Kau */
+  for(let i=0;i<4;i++)for(let b=0;b<8;b++){let s=0;for(let k=0;k<4;k++)s+=inv[i][k]*Kua[b*4+k];Cmat[i*8+b]=s;}
+  const K0=new Float64Array(64);
+  for(let a=0;a<8;a++)for(let b=0;b<8;b++){let s=0;for(let k=0;k<4;k++)s+=Kua[a*4+k]*Cmat[k*8+b];K0[a*8+b]=Kuu[a*8+b]-s;}
+  /* mesh */
+  const Nn=nx*(nz+1),ae=[];for(let e=0;e<nx*nz;e++)if(te[e]>0)ae.push(e);
+  const ne=ae.length,en=new Int32Array(4*ne),et=new Float64Array(ne);
+  for(let q=0;q<ne;q++){const e=ae[q],i=e%nx,j=(e/nx)|0,i1=(i+1)%nx;en[4*q]=j*nx+i;en[4*q+1]=j*nx+i1;en[4*q+2]=(j+1)*nx+i1;en[4*q+3]=(j+1)*nx+i;et[q]=te[e];}
+  const nd=2*Nn,f=new Float64Array(nd),diag=new Float64Array(nd);
+  for(let q=0;q<ne;q++){const t=et[q];for(let a=0;a<4;a++){const n=en[4*q+a];f[2*n]-=t*f0[2*a];f[2*n+1]-=t*f0[2*a+1];diag[2*n]+=t*K0[(2*a)*9];diag[2*n+1]+=t*K0[(2*a+1)*9];}}
+  let dm=0,cntD=0;for(let i=0;i<nd;i++)if(diag[i]>0){dm+=diag[i];cntD++;}dm/=Math.max(1,cntD);
+  const pinN=ne?en[0]:0,PEN=dm*1e3;diag[2*pinN]+=PEN;diag[2*pinN+1]+=PEN;
+  const u8=new Float64Array(8);
+  const matvec=(x,y)=>{y.fill(0);
+    for(let q=0;q<ne;q++){const n0=en[4*q],n1=en[4*q+1],n2=en[4*q+2],n3=en[4*q+3],t=et[q];
+      u8[0]=x[2*n0];u8[1]=x[2*n0+1];u8[2]=x[2*n1];u8[3]=x[2*n1+1];u8[4]=x[2*n2];u8[5]=x[2*n2+1];u8[6]=x[2*n3];u8[7]=x[2*n3+1];
+      for(let a=0;a<8;a++){let s=0;const o=a*8;for(let b=0;b<8;b++)s+=K0[o+b]*u8[b];s*=t;const n=en[4*q+(a>>1)];y[2*n+(a&1)]+=s;}}
+    y[2*pinN]+=PEN*x[2*pinN];y[2*pinN+1]+=PEN*x[2*pinN+1];};
+  const x=new Float64Array(nd),r=new Float64Array(nd),z=new Float64Array(nd),p=new Float64Array(nd),Ap=new Float64Array(nd);
+  let fn=0;for(let i=0;i<nd;i++){r[i]=f[i];fn+=f[i]*f[i];}fn=Math.sqrt(fn)||1;
+  let rz=0;for(let i=0;i<nd;i++){z[i]=diag[i]>0?r[i]/diag[i]:0;p[i]=z[i];rz+=r[i]*z[i];}
+  let it=0,rel=1;
+  for(;it<maxIter;it++){
+    matvec(p,Ap);let pAp=0;for(let i=0;i<nd;i++)pAp+=p[i]*Ap[i];if(!(pAp>0))break;
+    const al=rz/pAp;let rn=0;for(let i=0;i<nd;i++){x[i]+=al*p[i];r[i]-=al*Ap[i];rn+=r[i]*r[i];}
+    rel=Math.sqrt(rn)/fn;if(rel<tol)break;
+    let rz2=0;for(let i=0;i<nd;i++){z[i]=diag[i]>0?r[i]/diag[i]:0;rz2+=r[i]*z[i];}
+    const be=rz2/rz;rz=rz2;for(let i=0;i<nd;i++)p[i]=z[i]+be*p[i];
+  }
+  /* stress recovery: von Mises at the 4 Gauss points (max) + centre hoop stress for the cut force */
+  const vm=new Float32Array(nx*nz),cut=new Float64Array(nx);
+  const Bc=Bm(0,0);
+  for(let q=0;q<ne;q++){const e=ae[q],t=et[q];
+    for(let a=0;a<4;a++){const n=en[4*q+a];u8[2*a]=x[2*n];u8[2*a+1]=x[2*n+1];}
+    const al=[0,0,0,0];for(let i=0;i<4;i++){let s=0;for(let b=0;b<8;b++)s+=Cmat[i*8+b]*u8[b];al[i]=-s;}
+    let mx=0;
+    for(let g=0;g<4;g++){const B=Bg[g],G=Gg[g];const ep=[1,0,0];
+      for(let k=0;k<3;k++){let s=0;for(let b=0;b<8;b++)s+=B[k*8+b]*u8[b];for(let b=0;b<4;b++)s+=G[k*4+b]*al[b];ep[k]+=s;}
+      const sx=D[0]*ep[0]+D[1]*ep[1],sy=D[3]*ep[0]+D[4]*ep[1],tt=D[8]*ep[2];
+      const v=Math.sqrt(Math.max(sx*sx-sx*sy+sy*sy+3*tt*tt,0));if(v>mx)mx=v;}
+    vm[e]=mx;
+    let sxc=0;{const e0=1;let s0=0;for(let b=0;b<8;b++)s0+=Bc[b]*u8[b];const s1=(()=>{let s=0;for(let b=0;b<8;b++)s+=Bc[8+b]*u8[b];return s;})();sxc=D[0]*(e0+s0)+D[1]*s1;}
+    cut[e%nx]+=sxc*t;
+  }
+  let Nav=0;for(let i=0;i<nx;i++)Nav+=cut[i];Nav/=nx;
+  return {vm,Nav,iters:it,rel};
+}
+
+/* ---------------------------------------------------------------- element grid + analysis driver */
+const FEM_STATE={job:0,worker:null,res:null,timer:0,busy:false};
+function elementGrid(R){
+  const S=makeSDF(R),Cm=2*Math.PI*R.rmid;
+  const h=Math.max(0.16,Math.sqrt(Cm*R.Hs/26000));
+  const nx=Math.max(64,Math.round(Cm/h)),hh=Cm/nx,nz=Math.max(8,Math.round(R.Hs/hh)),hz=R.Hs/nz;
+  const te=new Float32Array(nx*nz),s4=new Float64Array(4),rin=R.rin,span=st.thick+0.4,NR=14,r0=rin-0.2,dR=span/NR;
+  let active=0,vol=0;                       /* vol: material volume (mm³), radial samples weighted by r/rmid (unrolled at rmid) */
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
+    let tbest=0;
+    for(let q=0;q<4;q++){const u=(i+0.5+((q&1)?0.25:-0.25))/nx,y=R.Hs/2-(j+0.5+((q&2)?0.25:-0.25))*hz;
+      S.planAt(u,y,s4);if(s4[0]>0.02&&s4[2]>0.02&&s4[3]>0.02)continue;
+      let n=0,wr=0;for(let k=0;k<NR;k++){const r=r0+(k+0.5)*dR;if(S.combine(s4,r)<0){n++;wr+=r;}}
+      vol+=wr*dR/R.rmid*hh*hz/4;
+      const t=n*dR;if(t>tbest)tbest=t;}
+    te[j*nx+i]=tbest;if(tbest>0)active++;
+  }
+  return {nx,nz,hh,hz,te,active,vol};
+}
+function structureChanged(plan,cc){
+  const J=RING.joints,weak=J.filter(j=>j.weak),bars=st.bars?J.filter(j=>j.bar):[];
+  emit('structure',{mode:plan.mode,joints:J.length,weak:weak.length,bars:bars.length});
+  RING.nComp=cc.comps;
+  clearTimeout(FEM_STATE.timer);emit('analysis',{state:'busy'});
+  FEM_STATE.timer=setTimeout(runAnalysis,450);
+}
+function runAnalysis(){
+  if(!RING)return;const R=RING,job=++FEM_STATE.job;
+  if(FEM_STATE.worker){FEM_STATE.worker.terminate();FEM_STATE.worker=null;}
+  const grid=elementGrid(R);
+  emit('volume',{mm3:grid.vol});
+  const msg={nx:grid.nx,nz:grid.nz,te:grid.te,maxIter:3500,tol:2e-6};
+  const done=(res)=>{if(job!==FEM_STATE.job)return;FEM_STATE.res=Object.assign({grid,R,job},res);FEM_STATE.busy=false;applyStress();};
+  FEM_STATE.busy=true;
+  let ran=false;
+  try{
+    const src='const solve='+femSolve.toString()+';onmessage=e=>{postMessage(solve(e.data))}';
+    const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+    FEM_STATE.worker=w;ran=true;
+    w.onmessage=e=>{w.terminate();if(FEM_STATE.worker===w)FEM_STATE.worker=null;done(e.data);};
+    w.onerror=()=>{w.terminate();if(FEM_STATE.worker===w)FEM_STATE.worker=null;setTimeout(()=>done(femSolve(msg)),20);};
+    w.postMessage(msg);
+  }catch(e){}
+  if(!ran)setTimeout(()=>done(femSolve(msg)),30);
+}
+/* convert the unit-load solution into physical stress for the chosen metal + squeeze, upload the heat texture, write the report */
+function applyStress(){
+  const F=FEM_STATE.res;if(!F||!RING||F.R!==RING)return;
+  const {grid,vm,Nav}=F,mt=METALS[st.metal],R=RING;
+  const capMM=R.cap/R.ppm,t=st.thick;
+  const refStress=Nav/((capMM/grid.hh)*t);                       /* unit-load nominal stress of a full-height band */
+  const broken=!(refStress>1e-9)||R.nComp>1;
+  const Mmax=0.318*st.load*R.rmid;                                /* N·mm, diametral squeeze of a thin ring */
+  const sNom=6*Mmax/(capMM*t*t);                                  /* MPa: outer-fibre bending stress in a solid full-height band */
+  const k=broken?0:sNom/(refStress*mt.yld);
+  const n=grid.nx*grid.nz,util=new Float32Array(n),vals=[];
+  /* hot-spot averaging: sharp raster corners are mathematically singular in FE, so average over ~0.4 mm (as engineers do) */
+  const rb=Math.max(1,Math.round(0.4/grid.hh)),sm=new Float32Array(n),nxg=grid.nx,nzg=grid.nz,tm=grid.te;
+  const tmp=new Float32Array(n),wt=new Float32Array(n);
+  for(let j=0;j<nzg;j++)for(let i=0;i<nxg;i++){const e=j*nxg+i;if(tm[e]<=0)continue;let a=0,c=0;for(let d=-rb;d<=rb;d++){const e2=j*nxg+((i+d+nxg)%nxg);if(tm[e2]>0){a+=vm[e2];c++;}}tmp[e]=a/c;}
+  for(let j=0;j<nzg;j++)for(let i=0;i<nxg;i++){const e=j*nxg+i;if(tm[e]<=0)continue;let a=0,c=0;for(let d=-rb;d<=rb;d++){const j2=j+d;if(j2<0||j2>=nzg)continue;const e2=j2*nxg+i;if(tm[e2]>0){a+=tmp[e2];c++;}}sm[e]=a/c;}
+  for(let e=0;e<n;e++){if(grid.te[e]>0){const v=sm[e]*k;util[e]=v;vals.push(v);}}
+  gl.bindTexture(gl.TEXTURE_2D,stressTex);gl.texImage2D(gl.TEXTURE_2D,0,gl.R16F,grid.nx,grid.nz,0,gl.RED,gl.FLOAT,util);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const sfv0=null;vals.sort((a,b)=>a-b);const peakU=vals.length?vals[Math.min(vals.length-1,Math.floor(vals.length*0.997))]:0,medU=vals.length?vals[(vals.length*0.5)|0]:0;
+  /* per-joint peaks */
+  let worst=null;
+  for(const j of R.joints){const cx=((j.x/R.W)%1+1)%1*grid.nx,w=Math.max(2,Math.round(1.1/grid.hh));let pk=0;
+    for(let di=-w;di<=w;di++){const i=(((Math.round(cx)+di)%grid.nx)+grid.nx)%grid.nx;for(let jr=0;jr<grid.nz;jr++){const v=util[jr*grid.nx+i];if(v>pk)pk=v;}}
+    j.util=pk;if(!worst||pk>worst.util)worst=j;}
+  RING.analysis={peakU,medU,broken,sNom,F:st.load,sf:sfv0};RING.utilField=util;RING.utilGrid={nx:grid.nx,nz:grid.nz,te:grid.te};
+  const sfv=peakU>0?1/peakU:Infinity;
+  const nBars=st.bars?R.joints.filter(j=>j.bar).length:0,nWeak=R.joints.filter(j=>j.weak&&!(st.bars&&j.bar)).length;
+  emit('analysis',{state:'done',verdict:broken?'broken':sfv>=1.5?'good':sfv>=1?'marginal':'weak',broken,safety:sfv,
+    peakMPa:Math.round(peakU*mt.yld),load:st.load,yieldMPa:mt.yld,bars:nBars,weakUnreinforced:nWeak,
+    worst:worst&&R.joints.length?{a:worst.a,b:worst.b,mpa:Math.round(worst.util*mt.yld),bar:!!(worst.bar&&st.bars)}:null});
+  if(st.heat)resetAccum();                       /* the stress texture is only visible with the heat map on */
+}
+
+/* ---------------------------------------------------------------- STL export (surface nets on the exact preview SDF) */
+const yieldMicro=()=>new Promise(r=>setTimeout(r,0));
+async function buildMesh(R,hT,progress){
+  const S=makeSDF(R),rin=R.rin,thick=st.thick;
+  const Cm=2*Math.PI*R.rmid,Ni=Math.max(96,Math.round(Cm/hT)),hz=hT;
+  const zTop=R.Hs/2+hz,Nj=Math.ceil((R.Hs+2*hz)/hz)+2;
+  const dr=Math.min(hT,0.09),padR=(Math.ceil(0.45/dr)+0.5)*dr,r0=rin-padR,Nk=Math.ceil((thick+2*padR)/dr)+2;
+  const f=new Float32Array(Ni*Nj*Nk),s4=new Float64Array(4);
+  for(let i=0;i<Ni;i++){
+    for(let j=0;j<Nj;j++){S.planAt(i/Ni,zTop-j*hz,s4);const o=(i*Nj+j)*Nk;for(let k=0;k<Nk;k++)f[o+k]=S.combine(s4,r0+k*dr);}
+    if((i&31)===0){progress&&progress(0.05+0.25*i/Ni);await yieldMicro();}
+  }
+  const NJ=Nj-1,NK=Nk-1,vid=new Int32Array(Ni*NJ*NK).fill(-1);
+  const F=(i,j,k)=>f[(((i%Ni)+Ni)%Ni*Nj+j)*Nk+k];
+  const cor=[[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1]];
+  const edges=[];for(let c=0;c<8;c++)for(let b=0;b<3;b++){const bit=1<<b;if(!(c&bit))edges.push([c,c|bit]);}
+  const vx=[],vy=[],vz=[];const cv=new Float64Array(8);
+  for(let i=0;i<Ni;i++){
+    for(let j=0;j<NJ;j++)for(let k=0;k<NK;k++){
+      let m=0;for(let c=0;c<8;c++){const v=F(i+cor[c][0],j+cor[c][1],k+cor[c][2]);cv[c]=v;if(v<0)m|=1<<c;}
+      if(m===0||m===255)continue;
+      let sx=0,sy=0,sz=0,n=0;
+      for(const [a,b] of edges){const ia=(m>>a)&1,ib=(m>>b)&1;if(ia===ib)continue;const t=cv[a]/(cv[a]-cv[b]);
+        sx+=cor[a][0]+t*(cor[b][0]-cor[a][0]);sy+=cor[a][1]+t*(cor[b][1]-cor[a][1]);sz+=cor[a][2]+t*(cor[b][2]-cor[a][2]);n++;}
+      vid[(i*NJ+j)*NK+k]=vx.length;vx.push(i+sx/n);vy.push(j+sy/n);vz.push(k+sz/n);
+    }
+    if((i&31)===0){progress&&progress(0.30+0.2*i/Ni);await yieldMicro();}
+  }
+  /* quads around every sign-changing grid edge */
+  const tri=[];const V=(i,j,k)=>{if(j<0||k<0||j>=NJ||k>=NK)return -1;return vid[(((i%Ni)+Ni)%Ni*NJ+j)*NK+k];};
+  const ring=[[-1,-1],[0,-1],[0,0],[-1,0]];
+  const pushQuad=(q,flip)=>{if(q[0]<0||q[1]<0||q[2]<0||q[3]<0)return;if(flip)q.reverse();tri.push(q[0],q[1],q[2],q[0],q[2],q[3]);};
+  for(let i=0;i<Ni;i++){
+    for(let j=0;j<Nj;j++)for(let k=0;k<Nk;k++){
+      const f0=f[(i*Nj+j)*Nk+k],in0=f0<0;
+      if(j<Nj-1&&k<Nk-1){}
+      /* X edge */
+      {const f1=F(i+1,j,k);if((f1<0)!==in0){const q=ring.map(([b,c])=>V(i,j+b,k+c));pushQuad(q,!in0);}}
+      /* Y edge: (b,c)=(Z,X) */
+      if(j<Nj-1){const f1=f[(i*Nj+j+1)*Nk+k];if((f1<0)!==in0){const q=ring.map(([b,c])=>V(i+c,j,k+b));pushQuad(q,!in0);}}
+      /* Z edge: (b,c)=(X,Y) */
+      if(k<Nk-1){const f1=f[(i*Nj+j)*Nk+k+1];if((f1<0)!==in0){const q=ring.map(([b,c])=>V(i+b,j+c,k));pushQuad(q,!in0);}}
+    }
+    if((i&31)===0){progress&&progress(0.5+0.1*i/Ni);await yieldMicro();}
+  }
+  /* physical positions, projected onto the true surface */
+  const nv=vx.length,P=new Float32Array(nv*3),RAW=new Float32Array(nv*3);
+  for(let v=0;v<nv;v++){
+    let a=2*Math.PI*vx[v]/Ni-Math.PI,y=zTop-vy[v]*hz,r=r0+vz[v]*dr;
+    let x=r*Math.sin(a),z=r*Math.cos(a);
+    RAW[3*v]=x;RAW[3*v+1]=-z;RAW[3*v+2]=y;
+    for(let it=0;it<2;it++){
+      const e=0.006,f0=S.sdfAt(x,y,z),gx=(S.sdfAt(x+e,y,z)-S.sdfAt(x-e,y,z))/(2*e),gy=(S.sdfAt(x,y+e,z)-S.sdfAt(x,y-e,z))/(2*e),gz=(S.sdfAt(x,y,z+e)-S.sdfAt(x,y,z-e))/(2*e);
+      const g2=gx*gx+gy*gy+gz*gz;if(g2<0.2)break;let dx=-f0*gx/g2,dy=-f0*gy/g2,dz=-f0*gz/g2;const L=Math.hypot(dx,dy,dz),cap=0.5*hT;if(L>cap){const k=cap/L;dx*=k;dy*=k;dz*=k;}
+      x+=dx;y+=dy;z+=dz;
+    }
+    /* local (x, y=axis, z) -> printer frame: X=x, Y=-z, Z=y  (a proper rotation) */
+    P[3*v]=x;P[3*v+1]=-z;P[3*v+2]=y;
+    if((v&16383)===0){progress&&progress(0.6+0.3*v/nv);await yieldMicro();}
+  }
+  /* the projection can land two neighbouring vertices on the very same point (a zero-area sliver, which slicers merge into a non-manifold edge):
+     nudge any such vertex a hair back toward its un-projected position so every vertex stays distinct */
+  {const q=1/4e-4,seen=new Map();let moved=0;
+   for(let v=0;v<nv;v++){
+     for(let pass=0;pass<4;pass++){
+       const key=Math.round(P[3*v]*q)+','+Math.round(P[3*v+1]*q)+','+Math.round(P[3*v+2]*q);
+       if(!seen.has(key)){seen.set(key,v);break;}
+       const bl=[0.06,0.2,0.5,1][pass];moved++;
+       for(let a=0;a<3;a++)P[3*v+a]+=bl*(RAW[3*v+a]-P[3*v+a]);
+     }}
+   M_DBG.moved=moved;}
+  return {P,T:Int32Array.from(tri),nv};
+}
+const M_DBG={};
+/* orientation, cleanup, watertightness report */
+const EK=(a,b,nv)=>a<b?a*nv+b:b*nv+a;
+function edgeMap(T,nv){const em=new Map(),nt=T.length/3;
+  for(let t=0;t<nt;t++)for(let e=0;e<3;e++){const a=T[3*t+e],b=T[3*t+(e+1)%3],k=EK(a,b,nv),add=1024+(a<b?1:0),o=em.get(k);em.set(k,o===undefined?add:o+add);}
+  return em;}
+const edgeOK=v=>Math.floor(v/1024)===2&&(v%1024)===1;
+function meshStats(P,T,nv){
+  const nt=T.length/3,em=edgeMap(T,nv);let nonMan=0,boundary=0,degen=0;
+  const par=new Int32Array(nv);for(let i=0;i<nv;i++)par[i]=i;const fd=x=>{while(par[x]!==x){par[x]=par[par[x]];x=par[x];}return x;};
+  for(let t=0;t<nt;t++){
+    const a=3*T[3*t],b=3*T[3*t+1],c=3*T[3*t+2];
+    const ux=P[b]-P[a],uy=P[b+1]-P[a+1],uz=P[b+2]-P[a+2],vx=P[c]-P[a],vy=P[c+1]-P[a+1],vz=P[c+2]-P[a+2];
+    const cx=uy*vz-uz*vy,cy=uz*vx-ux*vz,cz=ux*vy-uy*vx;if(cx*cx+cy*cy+cz*cz<1e-12)degen++;
+    for(let e=0;e<3;e++){const ra=fd(T[3*t+e]),rb=fd(T[3*t+(e+1)%3]);if(ra!==rb)par[ra]=rb;}}
+  for(const [,v] of em){if(!edgeOK(v)){if(Math.floor(v/1024)===1)boundary++;else nonMan++;}}
+  const roots=new Set();for(let t=0;t<nt;t++)roots.add(fd(T[3*t]));
+  return {boundary,nonManifold:nonMan,shells:roots.size,degen};
+}
+function volumeOf(P,T){let s=0;for(let t=0;t<T.length/3;t++){const a=3*T[3*t],b=3*T[3*t+1],c=3*T[3*t+2];
+  s+=P[a]*(P[b+1]*P[c+2]-P[b+2]*P[c+1])-P[a+1]*(P[b]*P[c+2]-P[b+2]*P[c])+P[a+2]*(P[b]*P[c+1]-P[b+1]*P[c]);}return s/6;}
+/* Where two sheets touch inside one voxel the surface-net leaves an edge shared by 4 faces (or a vertex pinched between two sheets).
+   Pair the faces around every such edge by orientation, then give every separate fan of faces its own copy of the vertex
+   (copies nudged a few microns apart so a slicer's vertex welding cannot re-merge them). Result: a proper 2-manifold. */
+function repairNonManifold(P,T,nv,shift){shift=shift||0;
+  const nt=T.length/3,em=edgeMap(T,nv),aff=new Uint8Array(nv);let nbad=0;
+  for(const [k,v] of em)if(!edgeOK(v)){nbad++;aff[Math.floor(k/nv)]=1;aff[k%nv]=1;}
+  if(!nbad)return {P,T,nv,fixed:0,copies:0};
+  const ent=new Map();
+  for(let t=0;t<nt;t++)for(let e=0;e<3;e++){const a=T[3*t+e],b=T[3*t+(e+1)%3];if(!aff[a]&&!aff[b])continue;const k=EK(a,b,nv);let l=ent.get(k);if(!l){l=[];ent.set(k,l);}l.push(3*t+e);}
+  const par=new Int32Array(3*nt);for(let i=0;i<par.length;i++)par[i]=i;const fd=x=>{while(par[x]!==x){par[x]=par[par[x]];x=par[x];}return x;},un=(x,y)=>{x=fd(x);y=fd(y);if(x!==y)par[x]=y;};
+  let unresolved=0;
+  for(const [k,l] of ent){
+    const lo=k%nv,hi=Math.floor(k/nv);
+    const A=Math.min(lo,hi),B=Math.max(lo,hi),fw=[],bw=[];
+    for(const id of l){const t=(id/3)|0,e=id%3;(T[3*t+e]===A?fw:bw).push(id);}
+    if(fw.length!==bw.length||!fw.length){unresolved++;continue;}
+    if(fw.length>1){
+      const ax=[P[3*B]-P[3*A],P[3*B+1]-P[3*A+1],P[3*B+2]-P[3*A+2]],al=Math.hypot(...ax);ax[0]/=al;ax[1]/=al;ax[2]/=al;
+      const h=Math.abs(ax[0])<0.9?[1,0,0]:[0,1,0];let r0=[ax[1]*h[2]-ax[2]*h[1],ax[2]*h[0]-ax[0]*h[2],ax[0]*h[1]-ax[1]*h[0]];const rl=Math.hypot(...r0);r0=r0.map(x=>x/rl);
+      const r1=[ax[1]*r0[2]-ax[2]*r0[1],ax[2]*r0[0]-ax[0]*r0[2],ax[0]*r0[1]-ax[1]*r0[0]];
+      const ang=id=>{const t=(id/3)|0,e=id%3,c=T[3*t+(e+2)%3];let w=[P[3*c]-P[3*A],P[3*c+1]-P[3*A+1],P[3*c+2]-P[3*A+2]];const d=w[0]*ax[0]+w[1]*ax[1]+w[2]*ax[2];w=[w[0]-d*ax[0],w[1]-d*ax[1],w[2]-d*ax[2]];
+        return Math.atan2(w[0]*r1[0]+w[1]*r1[1]+w[2]*r1[2],w[0]*r0[0]+w[1]*r0[1]+w[2]*r0[2]);};
+      fw.sort((x,y)=>ang(x)-ang(y));bw.sort((x,y)=>ang(x)-ang(y));
+    }
+    for(let i=0;i<fw.length;i++){const f=fw[i],b=bw[(i+shift)%bw.length],tf=(f/3)|0,ef=f%3,tb=(b/3)|0,eb=b%3;
+      if(aff[A])un(3*tf+ef,3*tb+(eb+1)%3);
+      if(aff[B])un(3*tf+(ef+1)%3,3*tb+eb);}
+  }
+  /* new vertex ids per fan */
+  const first=new Int32Array(nv).fill(-1),idOf=new Map(),Tn=new Int32Array(T.length);let m=nv;const extra=[];
+  for(let t=0;t<nt;t++)for(let k=0;k<3;k++){const v=T[3*t+k];let nid=v;
+    if(aff[v]){const r=fd(3*t+k);if(first[v]<0)first[v]=r;else if(first[v]!==r){nid=idOf.get(r);if(nid===undefined){nid=m++;idOf.set(r,nid);extra.push(v);}}}
+    Tn[3*t+k]=nid;}
+  const P2=new Float32Array(m*3);P2.set(P);for(let i=0;i<extra.length;i++){const v=extra[i];P2[3*(nv+i)]=P[3*v];P2[3*(nv+i)+1]=P[3*v+1];P2[3*(nv+i)+2]=P[3*v+2];}
+  /* nudge every copy of a split vertex toward the centroid of its own fan */
+  const split=new Uint8Array(m);for(let i=0;i<extra.length;i++){split[extra[i]]=1;split[nv+i]=1;}
+  const cs=new Float64Array(m*3),cn=new Float64Array(m);
+  for(let t=0;t<nt;t++){const a=Tn[3*t],b=Tn[3*t+1],c=Tn[3*t+2];
+    const cx=(P2[3*a]+P2[3*b]+P2[3*c])/3,cy=(P2[3*a+1]+P2[3*b+1]+P2[3*c+1])/3,cz=(P2[3*a+2]+P2[3*b+2]+P2[3*c+2])/3;
+    for(const v of [a,b,c])if(split[v]){cs[3*v]+=cx;cs[3*v+1]+=cy;cs[3*v+2]+=cz;cn[v]++;}}
+  for(let v=0;v<m;v++)if(split[v]&&cn[v]){const dx=cs[3*v]/cn[v]-P2[3*v],dy=cs[3*v+1]/cn[v]-P2[3*v+1],dz=cs[3*v+2]/cn[v]-P2[3*v+2],L=Math.hypot(dx,dy,dz);
+    if(L>1e-9){const d=0.004/L;P2[3*v]+=dx*d;P2[3*v+1]+=dy*d;P2[3*v+2]+=dz*d;}}
+  return {P:P2,T:Tn,nv:m,fixed:nbad,copies:extra.length,unresolved};
+}
+function finishMesh(M){
+  let P=M.P,nv=M.nv,T=Int32Array.from(M.T);
+  {const keep=[];for(let t=0;t<T.length/3;t++){const a=T[3*t],b=T[3*t+1],c=T[3*t+2];if(a!==b&&b!==c&&a!==c)keep.push(a,b,c);}T=Int32Array.from(keep);}
+  let sts=meshStats(P,T,nv),repair={fixed:0,copies:0};
+  for(let pass=0;pass<5&&(sts.boundary||sts.nonManifold);pass++){
+    const R=repairNonManifold(P,T,nv,pass);if(pass===0)repair.fixed=R.fixed;repair.copies+=R.copies;P=R.P;T=R.T;nv=R.nv;sts=meshStats(P,T,nv);}
+  /* last pass: any two vertices left on identical coordinates are pushed a few microns apart (slicers weld by position) */
+  {const q=1/2e-4;for(let it=0;it<4;it++){const seen=new Map(),dup=[];
+    for(let v=0;v<nv;v++){const key=Math.round(P[3*v]*q)+','+Math.round(P[3*v+1]*q)+','+Math.round(P[3*v+2]*q);if(seen.has(key))dup.push(v);else seen.set(key,v);}
+    if(!dup.length)break;
+    const isD=new Uint8Array(nv);for(const v of dup)isD[v]=1;const cs=new Float64Array(nv*3),cn=new Float64Array(nv);
+    for(let t=0;t<T.length/3;t++){const a=T[3*t],b=T[3*t+1],c=T[3*t+2];
+      const cx=(P[3*a]+P[3*b]+P[3*c])/3,cy=(P[3*a+1]+P[3*b+1]+P[3*c+1])/3,cz=(P[3*a+2]+P[3*b+2]+P[3*c+2])/3;
+      for(const v of [a,b,c])if(isD[v]){cs[3*v]+=cx;cs[3*v+1]+=cy;cs[3*v+2]+=cz;cn[v]++;}}
+    for(const v of dup)if(cn[v]){const dx=cs[3*v]/cn[v]-P[3*v],dy=cs[3*v+1]/cn[v]-P[3*v+1],dz=cs[3*v+2]/cn[v]-P[3*v+2],L=Math.hypot(dx,dy,dz);
+      if(L>1e-9){const d=0.003*(it+1)/L;P[3*v]+=dx*d;P[3*v+1]+=dy*d;P[3*v+2]+=dz*d;}else P[3*v]+=0.003*(it+1);}
+  }sts=meshStats(P,T,nv);}
+  if(sts.boundary||sts.nonManifold){const em=edgeMap(T,nv),L=[];for(const [k,v] of em)if(!edgeOK(v)&&L.length<4){const a=Math.floor(k/nv),b=k%nv;L.push({cnt:Math.floor(v/1024),fw:v%1024,A:[...P.slice(3*a,3*a+3)].map(x=>+x.toFixed(3)),B:[...P.slice(3*b,3*b+3)].map(x=>+x.toFixed(3))});}window.__badE=L;}
+  let V=volumeOf(P,T);if(V<0){for(let t=0;t<T.length/3;t++){const b=T[3*t+1];T[3*t+1]=T[3*t+2];T[3*t+2]=b;}V=-V;}
+  let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];for(let i=0;i<nv;i++)for(let a=0;a<3;a++){const v=P[3*i+a];if(v<mn[a])mn[a]=v;if(v>mx[a])mx[a]=v;}
+  for(let i=0;i<nv;i++)P[3*i+2]-=mn[2];   /* sit the ring on the build plate */
+  return {P,T,nt:T.length/3,volume:V,boundary:sts.boundary,nonManifold:sts.nonManifold,shells:sts.shells,degen:sts.degen,repaired:repair.fixed,copies:repair.copies,size:[mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]]};
+}
+function writeSTL(P,T,name){
+  const nt=T.length/3,buf=new ArrayBuffer(84+50*nt),dv=new DataView(buf);
+  const hd='Lettered ring - '+name;for(let i=0;i<80;i++)dv.setUint8(i,i<hd.length?hd.charCodeAt(i)&127:32);
+  dv.setUint32(80,nt,true);let o=84;
+  for(let t=0;t<nt;t++){const a=3*T[3*t],b=3*T[3*t+1],c=3*T[3*t+2];
+    const ux=P[b]-P[a],uy=P[b+1]-P[a+1],uz=P[b+2]-P[a+2],vx=P[c]-P[a],vy=P[c+1]-P[a+1],vz=P[c+2]-P[a+2];
+    let nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;const L=Math.hypot(nx,ny,nz)||1;nx/=L;ny/=L;nz/=L;
+    dv.setFloat32(o,nx,true);dv.setFloat32(o+4,ny,true);dv.setFloat32(o+8,nz,true);o+=12;
+    for(const q of [a,b,c]){dv.setFloat32(o,P[q],true);dv.setFloat32(o+4,P[q+1],true);dv.setFloat32(o+8,P[q+2],true);o+=12;}
+    dv.setUint16(o,0,true);o+=2;}
+  return buf;
+}
+/* --- delivery: the artifact viewer only lets pages save files through claude.use('downloads'), whose allowlist has no .stl, so the STL travels inside a .zip.
+   Outside the viewer (no window.claude) a plain .stl download is used. */
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+const crc32=u8=>{let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=CRC_T[(c^u8[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;};
+async function zipOne(name,u8){
+  let comp=u8,method=0;
+  if(typeof CompressionStream!=='undefined'){try{comp=new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());method=8;}catch(e){comp=u8;method=0;}}
+  const nb=new TextEncoder().encode(name),n=nb.length,crc=crc32(u8),cs=comp.length,us=u8.length,DATE=0x21;
+  const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(8,method,true);lh.setUint16(10,0,true);lh.setUint16(12,DATE,true);
+  lh.setUint32(14,crc,true);lh.setUint32(18,cs,true);lh.setUint32(22,us,true);lh.setUint16(26,n,true);lh.setUint16(28,0,true);
+  const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(10,method,true);ch.setUint16(12,0,true);ch.setUint16(14,DATE,true);
+  ch.setUint32(16,crc,true);ch.setUint32(20,cs,true);ch.setUint32(24,us,true);ch.setUint16(28,n,true);ch.setUint32(42,0,true);
+  const eo=new DataView(new ArrayBuffer(22));eo.setUint32(0,0x06054b50,true);eo.setUint16(8,1,true);eo.setUint16(10,1,true);eo.setUint32(12,46+n,true);eo.setUint32(16,30+n+cs,true);
+  return new Blob([lh,nb,comp,ch,nb,eo],{type:'application/zip'});
+}
+let LAST=null;
+async function deliverSTL(){
+  const L=LAST;if(!L)return {how:'none'};
+  let dl=null;try{if(window.claude&&typeof window.claude.use==='function')dl=await window.claude.use('downloads');}catch(e){dl=null;}
+  if(!dl){const url=URL.createObjectURL(new Blob([L.buf],{type:'model/stl'})),a=document.createElement('a');a.href=url;a.download=L.fn;document.body.appendChild(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(url);},4000);return {how:'file',name:L.fn};}
+  const zn=L.fn.replace(/\.stl$/,'.zip');
+  try{const z=await zipOne(L.fn,new Uint8Array(L.buf));await dl.save({filename:zn,data:z});return {how:'saved',name:zn};}
+  catch(e){const c=e&&e.code;return {how:c==='declined'?'declined':c==='rate_limited'?'busy':'blocked',name:zn,code:c};}
+}
+let stlBusy=false;
+/* The mesh build is pure number-crunching, so it runs in a Web Worker (the page stays responsive); if workers are unavailable it falls back to the main thread. */
+function meshWorkerSource(){
+  return ['const window=self;let st={};',
+    'const barT=()=>Math.max(0.6,0.5*st.thick);',
+    'const grvD=()=>st.bevel?Math.min(0.24,0.13*st.thick):0;',
+    'const yieldMicro=()=>new Promise(r=>setTimeout(r,0));','const M_DBG={};',
+    'const EK='+EK.toString()+';','const edgeOK='+edgeOK.toString()+';',
+    sdTri,makeSDF,buildMesh,edgeMap,meshStats,volumeOf,repairNonManifold,finishMesh,writeSTL].map(f=>typeof f==='string'?f:f.toString()).concat([
+    'onmessage=async e=>{const m=e.data;try{st=m.st;const R={data:m.data,W:m.W,H:m.H,Hs:m.Hs,rmid:m.rmid,rin:m.rin};',
+    'const M=await buildMesh(R,m.hT,p=>postMessage({p}));postMessage({p:0.92});const F=finishMesh(M);const buf=writeSTL(F.P,F.T,m.name);',
+    'delete F.P;delete F.T;postMessage({done:{buf,F}},[buf]);}catch(err){postMessage({err:String(err&&err.message||err)});}};']).join('\n');
+}
+function meshJob(R,hT,name,progress){
+  const direct=async()=>{const M=await buildMesh(R,hT,progress);progress(0.92);await yieldMicro();const F=finishMesh(M);const buf=writeSTL(F.P,F.T,name);delete F.P;delete F.T;return {buf,F};};
+  return new Promise(resolve=>{
+    let w=null,settled=false;
+    const fall=()=>{if(settled)return;settled=true;try{w&&w.terminate();}catch(e){}resolve(direct().catch(err=>({err})));};
+    try{
+      w=new Worker(URL.createObjectURL(new Blob([meshWorkerSource()],{type:'text/javascript'})));
+      w.onmessage=e=>{const m=e.data;if(m.p!==undefined){progress(m.p);return;}
+        if(m.done){settled=true;w.terminate();resolve(m.done);}
+        else if(m.err){settled=true;w.terminate();resolve({err:new Error(m.err)});}};
+      w.onerror=()=>fall();
+      w.postMessage({st:{thick:st.thick,bevel:st.bevel},data:R.data,W:R.W,H:R.H,Hs:R.Hs,rmid:R.rmid,rin:R.rin,hT,name});
+    }catch(e){fall();}
+  });
+}
+async function exportSTL(hT){
+  if(stlBusy||!RING)return null;stlBusy=true;
+  const prog=p=>{emit('stl',{phase:'progress',progress:p});};
+  let stats=null;
+  try{
+    prog(0);await yieldMicro();
+    const R=RING,mt=METALS[st.metal];
+    const nm=(st.text.trim().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'')||'RING')+'_US'+st.us;
+    const job=meshJob(R,hT||0.08,nm,prog);
+    const res=await job;
+    if(res.err)throw res.err;
+    const F=res.F,buf=res.buf;
+    const fn=`lettered_${nm}.stl`;LAST={fn,buf};
+    const dres=await deliverSTL();window.__lastDeliver=dres;
+    const cm3=F.volume/1000,grams=cm3*mt.dens,ok=F.boundary===0&&F.nonManifold===0&&F.shells===1&&F.volume>0;
+    stats={repaired:F.repaired,copies:F.copies,degenerate:F.degen,triangles:F.nt,volume_mm3:F.volume,boundaryEdges:F.boundary,nonManifoldEdges:F.nonManifold,shells:F.shells,size:F.size,grams,ok,file:fn,bytes:buf.byteLength};
+    emit('stl',{phase:'done',stats,delivery:dres});
+  }catch(e){console.error(e);emit('stl',{phase:'error',message:e.message});}
+  stlBusy=false;return stats;
+}

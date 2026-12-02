@@ -20,6 +20,9 @@ for (const src of walk(OUT)) {
   const parts = relative(OUT, src).split(sep);
   if (parts[0] === '_next') parts[0] = 'next';
   if (parts.some((p) => p.startsWith('_'))) continue;
+  // root page only: nested routes (rings/, checkout/) need absolute paths and a server
+  if (parts.length > 1 && parts[0] !== 'next' && parts[0] !== 'engines') continue;
+  if (parts.length === 1 && /\.txt$/.test(parts[0]) && parts[0] !== 'index.txt') continue;
   const rel = parts.join('/');
   const dst = join(DEST, ...parts);
   mkdirSync(dirname(dst), { recursive: true });
@@ -30,5 +33,5 @@ for (const src of walk(OUT)) {
 
 const left = files.filter((f) => TEXT.test(f) && readFileSync(join(DEST, f), 'utf8').includes('_next/'));
 if (left.length) throw new Error(`"_next/" still referenced in: ${left.join(', ')}`);
-if (!files.includes('index.html') || !files.includes('engine/lettered.js')) throw new Error('artifact/ is missing index.html or engine/lettered.js');
+if (!files.includes('index.html') || !files.some((f) => f.startsWith('engines/'))) throw new Error('artifact/ is missing index.html or the ring engines');
 console.log(`artifact/: ${files.length} files\n  ${files.sort().join('\n  ')}`);

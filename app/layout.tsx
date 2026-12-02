@@ -1,25 +1,35 @@
 import type { Metadata, Viewport } from 'next';
+import { Cormorant_Garamond, Inter } from 'next/font/google';
 import type { ReactNode } from 'react';
-import { TITLE } from '@/generated/shell';
-// The configurator's own stylesheet, taken verbatim from engine/src.html.
-import '@/generated/lettered.css';
+import { BagDrawer } from '@/components/bag/BagDrawer';
+import { BagProvider } from '@/components/bag/BagProvider';
+import { SITE } from '@/lib/site';
+import './globals.css';
+
+const sans = Inter({ subsets: ['latin'], variable: '--font-sans', display: 'swap' });
+const serif = Cormorant_Garamond({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-serif', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: TITLE,
-  description:
-    'Type a word and design a ring made of the letters themselves: live path-traced preview, stress check and castable STL export.',
+  title: { default: SITE.name || 'Ring studio', template: SITE.name ? `%s · ${SITE.name}` : '%s' },
+  description: 'Design your own ring, see it rendered live, and order it — cast and hand-finished to order.',
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
+  themeColor: '#cccbca',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang="en" className={`${sans.variable} ${serif.variable}`} data-tone="light">
+      <body>
+        <BagProvider>
+          {children}
+          <BagDrawer />
+        </BagProvider>
+      </body>
     </html>
   );
 }

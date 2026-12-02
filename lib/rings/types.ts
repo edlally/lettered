@@ -1,0 +1,35 @@
+import type { z } from 'zod';
+
+/**
+ * One procedural ring type. Everything here is plain data + pure functions, so it runs in the browser
+ * (configurator, bag) and on the server (checkout re-validates and re-prices every design).
+ * Add a ring type: write its engine in engines/<id>/, a definition like lib/rings/lettered.ts, a panel in
+ * components/rings/<id>/, then register it in lib/rings/registry.ts and components/configurator/panels.ts.
+ */
+export interface RingDefinition<D extends Record<string, unknown> = Record<string, unknown>> {
+  id: string;
+  /** Bump together with the engine's ENGINE.version whenever geometry changes; old bag items are then refused. */
+  version: number;
+  name: string;
+  tagline: string;
+  /** File in public/engines/ (built from engines/<id>/). */
+  engine: string;
+  /** Product parameters (what the customer buys). */
+  defaults: D;
+  /** Viewing parameters (studio, camera, overlays); never part of an order. */
+  viewDefaults: Record<string, unknown>;
+  /** Strict validation of product parameters. */
+  schema: z.ZodType<D>;
+  designKeys: readonly (keyof D & string)[];
+  describe(design: D): { title: string; details: string[] };
+  /** Plausible material volume range (mm³) for this design; the server rejects estimates outside it. */
+  volumeBounds(design: D): [number, number];
+  /** Price in minor units (pence), from the design and its material volume. */
+  price(design: D, volumeMm3: number): number;
+  grams(design: D, volumeMm3: number): number;
+  /** Optional: option ids the site offers that the engine does not know (logged in development). */
+  checkCatalog?(catalog: { fonts: { id: string }[]; metals: string[]; finishes: string[] }): string[];
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyRing = RingDefinition<any>;

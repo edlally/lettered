@@ -1,39 +1,55 @@
-# Lettered — Next.js site
+# Ring studio — Next.js site
 
-The Lettered ring configurator as a Next.js 16 (App Router, TypeScript) website. The configurator is the **only** feature: one page, `/`.
+A shop where customers design a procedural ring, watch it change live, and buy it. **Lettered** (rings built from the letters themselves) is the first ring type; the code is organised so more can be added.
 
-The engine is **not rewritten**. `engine/` is the original project (`src.html`, `mod/m1_util.js`, `mod/m7_struct.js`, `fonts/`, `build.py`, `HANDOFF.md`, tools). The street-scene zoom-out and the export cutscene were removed from it on 2026-12-01; the studio view and STL export are unchanged (`engine/HANDOFF.md` §14). At build time `scripts/build-engine.mjs` assembles it exactly the way `engine/build.py` does, then splits it into three pieces:
+- **The page is the studio.** The path-traced ring fills the window; a frosted panel floats on the right (a bottom sheet on phones), with the logo slot and bag top right.
+- **Guided first.** The ring is shown on its own, then the panel walks through word → lettering → metal → size, then opens every option: fit, strength, studio, share link, STL.
+- **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The server re-validates and re-prices every design before payment.
 
-| Generated file | What it is |
-|---|---|
-| `public/engine/lettered.js` | the engine script, byte-identical to the inline `<script>` of the standalone `engine/index.html` |
-| `generated/lettered.css` | the page CSS from `src.html` (imported in `app/layout.tsx`) |
-| `generated/shell.ts` | the page markup and `<title>` from `src.html` (rendered by `app/page.tsx`) |
-
-`app/page.tsx` renders that markup untouched (React never manages anything inside it) and loads the engine with `next/script` once the page is interactive. The engine then owns its DOM exactly as it did in the single-file page. The build prints the sha256 of the assembled page; it equals that of the standalone `engine/index.html` that `python3 engine/build.py` writes.
-
-## Commands
+## Run it
 
 ```bash
 npm install
-npm run dev            # http://localhost:3000  (rebuilds the engine pieces first)
+npm run dev            # http://localhost:3000 (assembles the ring engines first)
 npm run build          # production build (what Vercel runs)
 npm start              # serve the production build
-npm run build:static   # static export in out/ with relative asset paths (any static host, any sub-folder)
-npm run build:artifact # out/ repackaged into artifact/ for hosts that reserve "_" paths (Claude artifacts)
-npm run engine:watch   # regenerate the engine pieces whenever engine/ changes (reload the browser after)
+npm run build:static   # static preview export in out/ (no server: checkout switched off)
+npm run build:artifact # out/ repackaged into artifact/ for the Claude artifact preview
+npm run engine:watch   # rebuild engines/<id>/ into public/engines/ on change (then reload the browser)
 ```
 
-Node ≥ 20.9.
+Node ≥ 20.9. Everything 3D runs on the visitor's device (WebGL2), so the server only serves pages and handles checkout.
 
-## Editing the configurator
+## Go live: what to set
 
-Edit `engine/src.html` and `engine/mod/*.js` only (see `engine/HANDOFF.md`, especially the two hand-synced copies of the ring SDF in §5.2). Never edit `generated/` or `public/engine/lettered.js`; both are git-ignored and rebuilt before every `dev`/`build`. `python3 engine/build.py` still produces the standalone single-file page.
+| What | Where | Now |
+|---|---|---|
+| Prices | `lib/rings/lettered.ts` → `PRICING` | **placeholders** (base £145 + metal weight × rate) |
+| Stripe | env `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`; webhook → `/api/stripe/webhook` (`checkout.session.completed`) | not set: checkout answers "Payments are not connected yet." |
+| Site origin for Stripe return URLs | env `SITE_URL` (optional) | taken from the request |
+| Shipping countries | `lib/site.ts` → `shipsTo` | `['GB']` |
+| Brand name | `lib/site.ts` → `name` (page titles) | empty |
+| Logo | `components/site/Logo.tsx` (+ drop the dashed outline in `.logo-slot`, `app/globals.css`) | "YOUR LOGO" placeholder |
+
+Orders: each Stripe line item and the session metadata carry the ring id, version and full design, so any order can be reopened exactly (`?d=` links, `lib/share.ts`) and its STL regenerated. `lib/orders.ts` is called for every paid checkout and currently only logs. That is the place for the database, STL storage and emails.
+
+## How it is organised
+
+```
+app/                          pages: / (featured ring), /rings/[slug], /checkout/success; api/ (server builds only: *.api.ts)
+components/configurator/      shared studio shell: canvas, engine bridge, intro, guided → full phases, price, add to bag
+components/rings/lettered/    Lettered's panel (guided steps + full options)
+components/ui, site, bag      controls, header (logo + bag), bag drawer
+lib/rings/                    registry + one definition per ring type: options, zod schema, describe, price, volume bounds
+lib/studio.ts                 studio surfaces shared by every ring
+engines/lettered/             the Lettered engine (headless; see engines/lettered/HANDOFF.md)
+```
+
+**Add a ring type:** write its engine in `engines/<id>/` (same `mount`/`set`/events contract, HANDOFF §10), a definition in `lib/rings/<id>.ts`, a panel in `components/rings/<id>/`, then register it in `lib/rings/registry.ts` and `components/configurator/panels.ts`. It is served at `/rings/<id>`; set `FEATURED_RING` to change the home page.
+
+The engines are served unbundled from `public/engines/` (the STL worker is built from `Function.toString()`, which a minifier would break); `scripts/build-engine.mjs` assembles them before every `dev`/`build`.
 
 ## Hosting
 
-- **Live preview (current):** the static export is published as a private Claude artifact, "Lettered — rings built from the letters themselves", slug `0287cf2e-29d3-4678-88ce-c4956fbc21ed`. It declares the `downloads` capability, so Export STL can save files inside the viewer (there the engine wraps the STL in a .zip; see HANDOFF §7.3). To update it, run `npm run build:artifact` and republish every file in `artifact/`, with paths relative to that folder.
-- **Vercel:** import the repository; the defaults work (`npm run build`). No environment variables are needed.
-- **Any static host:** `npm run build:static` and upload `out/`.
-
-Everything runs in the visitor's browser (WebGL2; `EXT_color_buffer_float` strongly preferred). There is no server code yet; the shop described in HANDOFF §15.1 is not built.
+- **Preview (current):** the static build is published as a private Claude artifact (slug `0287cf2e-29d3-4678-88ce-c4956fbc21ed`). Checkout is switched off there. To update: `npm run build:artifact`, then republish every file in `artifact/`.
+- **Live:** any Node host. On Vercel, import the repo, keep the defaults and add the environment variables above.
