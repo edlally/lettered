@@ -57,7 +57,7 @@ export function LetteredPanel(p: PanelProps) {
     const next = () => p.setStep(Math.min(3, p.step + 1));
     const steps: GuideStep[] = [
       {
-        key: 'word', title: 'Your word', hint: 'A name, a date or initials. Each letter becomes solid metal.',
+        key: 'word', title: 'Your word', hint: 'A name, a date or initials. Type here, or click the letters on the ring.',
         body: (<>{word(next)}<Chips items={SUGGESTIONS} onPick={(s) => p.update({ text: s.text, repeat: !!s.repeat })} /></>),
       },
       { key: 'style', title: 'Lettering', hint: 'Pick the style of your letters.', body: fonts },

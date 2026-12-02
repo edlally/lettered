@@ -8,7 +8,8 @@ import { blobToDataURL, saveBlob } from '@/lib/download';
 import { designOf, RINGS, type RingId } from '@/lib/rings/registry';
 import type { AnyRing } from '@/lib/rings/types';
 import { decodeDesign, encodeDesign } from '@/lib/share';
-import { asset } from '@/lib/site';
+import { ENGINE_VERSIONS } from '@/generated/engines';
+import { asset, DEPLOY_TARGET } from '@/lib/site';
 import { SURFACES } from '@/lib/studio';
 import { PANELS, PART_SECTION } from './panels';
 
@@ -82,7 +83,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [editing, setEditing] = useState(false);
   const [focus, setFocus] = useState<{ section: string; nonce: number } | null>(null);
-  const [hintText, setHintText] = useState('Drag to rotate · Scroll or pinch to zoom');
+  const hintText = def.editableText ? 'Click the letters to type · Drag to rotate' : 'Click the ring to edit · Drag to rotate';
   const paramsRef = useRef(params);
   useEffect(() => {
     paramsRef.current = params;
@@ -175,7 +176,8 @@ export function Configurator({ ringId }: { ringId: RingId }) {
 
   const apiRef = useRingEngine({
     ringId,
-    src: asset(`engines/${def.engine}`),
+    // the version stamp makes browsers fetch a new engine after every rebuild (the static preview is republished whole instead)
+    src: asset(`engines/${def.engine}`) + (DEPLOY_TARGET === 'server' && ENGINE_VERSIONS[def.id] ? `?v=${ENGINE_VERSIONS[def.id]}` : ''),
     canvasRef,
     overlayRef,
     initial: () => {
@@ -209,16 +211,11 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     return () => clearTimeout(t);
   }, [uiOn]);
 
-  /* clicking the ring in 3D: on once the full panel is open */
+  /* clicking the ring in 3D: on as soon as the options appear (the part card waits for the full panel) */
   const full = phase === 'full';
   useEffect(() => {
-    apiRef.current?.setInteractive(full);
-    if (!full) return;
-    setHintText(def.editableText ? 'Click the letters to type · Drag to rotate' : 'Click the ring to edit · Drag to rotate');
-    setHint(true);
-    const t = setTimeout(() => setHint(false), 7000);
-    return () => clearTimeout(t);
-  }, [full, apiRef, def]);
+    apiRef.current?.setInteractive(uiOn);
+  }, [uiOn, apiRef]);
 
   /* typing on the ring: a hidden input holds the word; the engine draws the caret on the letters */
   const beginEditing = useCallback((caret: number | null) => {
