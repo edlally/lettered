@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useBag } from '@/components/bag/BagProvider';
-import type { AnalysisInfo, EngineListener, Insets, RingInfo, StlEvent, StructureInfo } from '@/components/engine/types';
+import type { AnalysisInfo, BBox, EngineListener, Insets, RingInfo, RingPart, StlEvent, StructureInfo } from '@/components/engine/types';
 import { useRingEngine } from '@/components/engine/useRingEngine';
 import { blobToDataURL, saveBlob } from '@/lib/download';
 import { designOf, RINGS, type RingId } from '@/lib/rings/registry';
@@ -10,7 +10,7 @@ import type { AnyRing } from '@/lib/rings/types';
 import { decodeDesign, encodeDesign } from '@/lib/share';
 import { asset } from '@/lib/site';
 import { SURFACES } from '@/lib/studio';
-import { PANELS } from './panels';
+import { PANELS, PART_SECTION } from './panels';
 
 /** Panel geometry. Must match --panel-w and the mobile sheet height in app/globals.css. */
 const PANEL_W = 352;
@@ -20,6 +20,20 @@ const MOBILE_BP = 900;
 const REVEAL_MS = 1500;
 
 type Phase = 'loading' | 'reveal' | 'guide' | 'full';
+type Selection = { part: RingPart; bbox: BBox | null; nonce: number };
+const CARD_W = 292;
+const isPhone = () => window.innerWidth < MOBILE_BP;
+
+/** Where the part card goes: beside the selected part, inside the space the panel leaves free. */
+function cardPlacement(b: BBox | null): { left: number; top: number } {
+  const W = window.innerWidth, H = window.innerHeight, freeR = W - (layoutInsets().right ?? 0), m = 20;
+  if (!b) return { left: m, top: 96 };
+  let left = b.x1 + 28;
+  if (left + CARD_W > freeR - m) left = b.x0 - 28 - CARD_W;
+  left = Math.max(m, Math.min(left, freeR - m - CARD_W));
+  const top = Math.max(84, Math.min((b.y0 + b.y1) / 2 - 150, H - m - 340));
+  return { left, top };
+}
 
 /** Screen space the UI covers; the engine frames the ring in what is left. */
 function layoutInsets(): Insets {
@@ -40,10 +54,12 @@ function readSharedDesign(ringId: string): Record<string, unknown> | null {
 
 export function Configurator({ ringId }: { ringId: RingId }) {
   const def = RINGS[ringId] as AnyRing;
-  const Panel = PANELS[ringId];
+  const { Panel, PartCard } = PANELS[ringId];
   const bag = useBag();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const editRef = useRef<HTMLInputElement>(null);
   const statusRef = useRef<HTMLDivElement>(null);
   const statusTimer = useRef(0);
   const sharedRef = useRef<Record<string, unknown> | null>(null);
@@ -63,6 +79,14 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   const [hint, setHint] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [focus, setFocus] = useState<{ section: string; nonce: number } | null>(null);
+  const [hintText, setHintText] = useState('Drag to rotate · Scroll or pinch to zoom');
+  const paramsRef = useRef(params);
+  useEffect(() => {
+    paramsRef.current = params;
+  }, [params]);
 
   const say = useCallback((msg: string) => setToast(msg), []);
   useEffect(() => {
@@ -125,6 +149,20 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         break;
       }
       case 'stl': setStl(data as StlEvent); break;
+      case 'params': setParams((p) => ({ ...p, ...(data as Record<string, unknown>) })); break;
+      case 'select': {
+        const s = data as { part: RingPart | null; bbox?: BBox | null; caret?: number | null };
+        if (!s.part) {
+          closeSelection(false);
+          break;
+        }
+        setSelection({ part: s.part, bbox: s.bbox ?? null, nonce: Date.now() });
+        if (isPhone()) setFocus({ section: PART_SECTION[s.part] ?? s.part, nonce: Date.now() });
+        if (s.part === 'letters' && def.editableText) beginEditing(s.caret ?? null);
+        else editRef.current?.blur();
+        setHint(false);
+        break;
+      }
       case 'interact': setHint(false); break;
       case 'error': {
         const e = data as { message: string; recoverable?: boolean };
@@ -139,6 +177,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     ringId,
     src: asset(`engines/${def.engine}`),
     canvasRef,
+    overlayRef,
     initial: () => {
       sharedRef.current = readSharedDesign(ringId);
       return { ...def.defaults, ...def.viewDefaults, ...(sharedRef.current ?? {}) };
@@ -169,6 +208,68 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     const t = setTimeout(() => setHint(false), 7000);
     return () => clearTimeout(t);
   }, [uiOn]);
+
+  /* clicking the ring in 3D: on once the full panel is open */
+  const full = phase === 'full';
+  useEffect(() => {
+    apiRef.current?.setInteractive(full);
+    if (!full) return;
+    setHintText(def.editableText ? 'Click the letters to type · Drag to rotate' : 'Click the ring to edit · Drag to rotate');
+    setHint(true);
+    const t = setTimeout(() => setHint(false), 7000);
+    return () => clearTimeout(t);
+  }, [full, apiRef, def]);
+
+  /* typing on the ring: a hidden input holds the word; the engine draws the caret on the letters */
+  const beginEditing = useCallback((caret: number | null) => {
+    const el = editRef.current, key = def.editableText?.key;
+    if (!el || !key) return;
+    const text = String(paramsRef.current[key] ?? '');
+    const c = Math.max(0, Math.min(caret ?? text.length, text.length));
+    el.value = text;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(c, c);
+    setEditing(true);
+    apiRef.current?.setEditing({ active: true, caret: c });
+  }, [def, apiRef]);
+  const syncCaret = useCallback(() => {
+    const el = editRef.current;
+    if (el && document.activeElement === el) apiRef.current?.setEditing({ active: true, caret: el.selectionStart ?? el.value.length });
+  }, [apiRef]);
+  const onEditInput = useCallback((e: FormEvent<HTMLInputElement>) => {
+    const el = e.currentTarget, et = def.editableText;
+    if (!et) return;
+    const raw = el.value, at = el.selectionStart ?? raw.length;
+    const value = et.clean(raw), caret = Math.min(et.clean(raw.slice(0, at)).length, value.length);
+    if (value !== raw) {
+      el.value = value;
+      el.setSelectionRange(caret, caret);
+    }
+    setParams((p) => ({ ...p, [et.key]: value }));
+    apiRef.current?.set({ [et.key]: value });
+    apiRef.current?.setEditing({ active: true, caret });
+  }, [def, apiRef]);
+  const closeSelection = useCallback((tellEngine = true) => {
+    if (tellEngine) apiRef.current?.select(null);
+    editRef.current?.blur();
+    setSelection(null);
+    setEditing(false);
+  }, [apiRef]);
+  useEffect(() => {
+    if (!selection) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && document.activeElement !== editRef.current) closeSelection(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selection, closeSelection]);
+
+  /* overlay colours follow the studio surface: very dark grey on light floors, soft light grey on Onyx */
+  const tone = SURFACES.find((s) => s.id === params.surface)?.tone ?? 'light';
+  useEffect(() => {
+    const font = `500 12px ${getComputedStyle(document.body).fontFamily}`;
+    apiRef.current?.setOverlayStyle(tone === 'dark'
+      ? { line: 'rgba(228,225,219,0.85)', wall: 'rgba(255,255,255,0.05)', ink: '#f2efe9', halo: 'rgba(20,19,18,0.75)', label: '#f2efe9', labelBg: 'rgba(28,27,26,0.85)', font }
+      : { line: 'rgba(38,38,40,0.92)', wall: 'rgba(38,38,40,0.045)', ink: '#1d1d1f', halo: 'rgba(255,255,255,0.9)', label: '#1d1d1f', labelBg: 'rgba(255,255,255,0.88)', font });
+  }, [tone, visible, apiRef]);
 
   /* returning from a cancelled Stripe checkout */
   useEffect(() => {
@@ -241,7 +342,8 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   return (
     <>
       <div className="stage">
-        <canvas id="gl" ref={canvasRef} className={visible ? 'is-visible' : ''} aria-label={`3D preview of your ${def.name} ring. Drag to rotate, scroll or pinch to zoom.`} role="img" />
+        <canvas id="gl" ref={canvasRef} className={visible ? 'is-visible' : ''} aria-label={`3D preview of your ${def.name} ring. Drag to rotate, scroll or pinch to zoom, click a part to edit it.`} role="img" />
+        <canvas className="overlay" ref={overlayRef} aria-hidden />
         <div className={`loader${visible ? ' is-done' : ''}`} aria-hidden><i /></div>
       </div>
 
@@ -264,13 +366,44 @@ export function Configurator({ ringId }: { ringId: RingId }) {
             adding={adding}
             onAddToBag={onAddToBag}
             stl={stl}
+            focus={focus}
             actions={actions}
           />
         )}
       </div>
 
+      {def.editableText && (
+        <input
+          ref={editRef}
+          className="ghost-input"
+          aria-label="Edit the word on the ring"
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          maxLength={64}
+          style={selection?.bbox ? { left: selection.bbox.x0, top: selection.bbox.y0 } : undefined}
+          onInput={onEditInput}
+          onKeyUp={syncCaret}
+          onSelect={syncCaret}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') closeSelection();
+            else if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+          onBlur={() => {
+            setEditing(false);
+            apiRef.current?.setEditing({ active: false });
+          }}
+        />
+      )}
+
+      {full && selection && !isPhone() && (
+        <div key={selection.nonce} className="part-card" style={cardPlacement(selection.bbox)} role="dialog" aria-label="Edit this part of the ring">
+          <PartCard part={selection.part} params={params} update={update} ring={ring} structure={structure} editing={editing} onClose={() => closeSelection()} />
+        </div>
+      )}
+
       <div className="status" ref={statusRef} aria-hidden />
-      <p className={`hint${hint ? ' is-on' : ''}`} aria-hidden>Drag to rotate · Scroll or pinch to zoom</p>
+      <p className={`hint${hint ? ' is-on' : ''}`} aria-hidden>{hintText}</p>
       <div className={`toast${toast ? ' is-on' : ''}`} role="status" aria-live="polite">{toast}</div>
       {fatal && (
         <div className="fatal" role="alert">

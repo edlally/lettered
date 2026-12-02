@@ -132,5 +132,6 @@ export const lettered: RingDefinition<LetteredDesign> = {
     const gbp = PRICING.baseGBP + lettered.grams(d, mm3) * PRICING.ratePerGramGBP[d.metal] * PRICING.metalAllowance;
     return Math.ceil(gbp / PRICING.roundUpToGBP) * PRICING.roundUpToGBP * 100;
   },
+  editableText: { key: 'text', clean: cleanText },
   checkCatalog,
 };

@@ -31,6 +31,7 @@ export function useRingEngine(o: {
   ringId: string;
   src: string;
   canvasRef: RefObject<HTMLCanvasElement | null>;
+  overlayRef?: RefObject<HTMLCanvasElement | null>;
   initial: () => Record<string, unknown>;
   insets: () => Insets;
   onEvent: EngineListener;
@@ -50,7 +51,7 @@ export function useRingEngine(o: {
         if (cancelled || !canvas) return;
         const factory = window.RingEngines?.[o.ringId];
         if (!factory) throw new Error(`The "${o.ringId}" ring engine did not load.`);
-        apiRef.current = factory.mount({ canvas, initial: latest.current.initial(), insets: latest.current.insets(), on: emit });
+        apiRef.current = factory.mount({ canvas, overlay: latest.current.overlayRef?.current ?? null, initial: latest.current.initial(), insets: latest.current.insets(), on: emit });
       })
       .catch((e: Error) => emit('error', { message: e.message }));
     return () => {

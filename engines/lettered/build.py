@@ -1,11 +1,11 @@
-"""Build the standalone dev page: engine.js + mod/m1_util, m7_struct (injected at /*@@INCLUDE@@*/) + base64 fonts,
+"""Build the standalone dev page: engine.js + mod/m1_util, m7_struct, m8_ui3d (injected at /*@@INCLUDE@@*/) + base64 fonts,
 inlined into dev.html at /*@@ENGINE@@*/  ->  index.html  (used by tools/*.py).
 Run from anywhere:  python3 build.py      (no dependencies, Python 3)
 The website build (scripts/build-engine.mjs in the site root) assembles engine.js the same way into public/engines/lettered.js."""
 import os, hashlib
 ROOT = os.path.dirname(os.path.abspath(__file__))
 rd = lambda *p: open(os.path.join(ROOT, *p), encoding='utf-8').read()
-MODULES = ['m1_util', 'm7_struct']   # ORDER MATTERS (later modules use earlier ones)
+MODULES = ['m1_util', 'm7_struct', 'm8_ui3d']   # ORDER MATTERS (later modules use earlier ones)
 FONTS = ['archivo', 'anton', 'poppins', 'serif', 'mono']
 
 def engine():

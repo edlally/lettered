@@ -1,9 +1,12 @@
 import type { ComponentType } from 'react';
 import type { RingId } from '@/lib/rings/registry';
-import { LetteredPanel } from '@/components/rings/lettered/LetteredPanel';
-import type { PanelProps } from './types';
+import { LetteredPanel, LetteredPartCard } from '@/components/rings/lettered/LetteredPanel';
+import type { PanelProps, PartCardProps } from './types';
 
-/** The options panel for each ring type. */
-export const PANELS: Record<RingId, ComponentType<PanelProps>> = {
-  lettered: LetteredPanel,
+/** Each ring type's options panel, and the card shown when a part of the ring is clicked in 3D. */
+export const PANELS: Record<RingId, { Panel: ComponentType<PanelProps>; PartCard: ComponentType<PartCardProps> }> = {
+  lettered: { Panel: LetteredPanel, PartCard: LetteredPartCard },
 };
+
+/** Which panel section a part maps to (phones scroll the sheet there instead of showing the card). */
+export const PART_SECTION: Record<string, string> = { letters: 'lettering', band: 'fit' };

@@ -3,6 +3,7 @@
 A shop where customers design a procedural ring, watch it change live, and buy it. **Lettered** (rings built from the letters themselves) is the first ring type; the code is organised so more can be added.
 
 - **The page is the studio.** The path-traced ring fills the window; a frosted panel floats on the right (a bottom sheet on phones), with the logo slot and bag top right.
+- **Edit the ring itself.** Hover the lettering or the back band to see it outlined; click the letters and type straight onto the ring; click a part for its options; drag the up/down arrows to change the band width.
 - **Guided first.** The ring is shown on its own, then the panel walks through word → lettering → metal → size, then opens every option: fit, strength, studio, share link, STL.
 - **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The server re-validates and re-prices every design before payment.
 

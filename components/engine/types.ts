@@ -1,5 +1,7 @@
 /** Contract between the site and a headless ring engine (see engines/<id>/HANDOFF.md §10). */
 export interface Insets { top?: number; right?: number; bottom?: number; left?: number }
+export type RingPart = 'letters' | 'band';
+export interface BBox { x0: number; y0: number; x1: number; y1: number }
 
 export interface RingInfo {
   ok: boolean; pieces: number; mode: 'plain' | 'shank' | 'cyc'; diameter: number; letterHeight: number;
@@ -27,6 +29,10 @@ export interface EngineEvents {
   samples: { count: number; max: number };
   stl: StlEvent;
   interact: { kind: 'pointer' | 'zoom' };
+  hover: { part: RingPart | null };
+  select: { part: RingPart | null; bbox?: BBox | null; caret?: number | null };
+  /** a parameter the engine changed itself (e.g. band width from the gumball) */
+  params: Record<string, unknown>;
   error: { message: string; recoverable?: boolean };
 }
 export type EngineEventType = keyof EngineEvents;
@@ -38,6 +44,11 @@ export interface RingEngineApi {
   set(patch: Record<string, unknown>): Record<string, unknown>;
   get(): Record<string, unknown>;
   setInsets(insets: Insets): void;
+  /** hover / click parts in 3D, gumball, caret (overlay canvas required) */
+  setInteractive(on: boolean): void;
+  setEditing(o: { active: boolean; caret?: number }): void;
+  select(part: RingPart | null): BBox | null;
+  setOverlayStyle(s: Partial<{ line: string; wall: string; ink: string; halo: string; accent: string; label: string; labelBg: string; font: string }>): void;
   resetView(): void;
   snapshot(o?: { size?: number; type?: string; quality?: number; crop?: number }): Promise<Blob | null>;
   exportSTL(quality: number): Promise<StlStats | null>;
@@ -49,7 +60,7 @@ export interface RingEngineApi {
 export interface RingEngineFactory {
   id: string;
   version: number;
-  mount(o: { canvas: HTMLCanvasElement; initial?: Record<string, unknown>; insets?: Insets; on: (type: string, data: unknown) => void }): RingEngineApi | null;
+  mount(o: { canvas: HTMLCanvasElement; overlay?: HTMLCanvasElement | null; initial?: Record<string, unknown>; insets?: Insets; on: (type: string, data: unknown) => void }): RingEngineApi | null;
 }
 
 declare global {

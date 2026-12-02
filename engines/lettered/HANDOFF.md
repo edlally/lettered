@@ -32,8 +32,9 @@ lettered-web/                       Next.js 16 site (App Router, TypeScript) —
   engines/lettered/                 THIS FOLDER: the Lettered engine
     HANDOFF.md, README.md
     engine.js                       the engine (IIFE): fonts, state, glyph->SDF pipeline, path tracer, camera, API — was src.html
-    mod/m1_util.js                  tiny maths helpers (lerp, vS, vX, vL, vN)
+    mod/m1_util.js                  tiny maths helpers (lerp, vS, vA, vM, vD, vX, vL, vN)
     mod/m7_struct.js                joint analysis + inset bars, FEM stress, volume estimate, STL export (worker), zip delivery
+    mod/m8_ui3d.js                  direct manipulation: CPU picking, hover/selection boxes, 3D text caret, band-width gumball (overlay canvas)
     fonts/*.ttf|*.b64               5 subsetted fonts (A–Z 0–9 # $ % & ' + - / @); b64 is what the builds embed
     dev.html                        standalone harness page (full-window canvas, mounts the engine, exposes window.__lettered)
     build.py                        engine.js + mod/*.js + fonts, inlined into dev.html -> index.html (for tools/*.py)
@@ -45,7 +46,7 @@ Module files keep their old numbers (`m1`, `m7`). The 15 MB sample STL from the 
 **Build:** in `lettered-web/`, `npm run engine` (automatic before `dev`/`build`) assembles `engine.js` + `mod/*.js` (order from `build.py`'s `MODULES`) + fonts into `public/engines/lettered.js` and prints its sha256; `python3 build.py` does the same assembly into the dev harness `index.html`.
 
 **Hard facts about the build system**
-- No imports or bundler inside the engine: the builds paste `mod/m1_util.js` then `mod/m7_struct.js` at `/*@@INCLUDE@@*/`, which sits inside `mount()`. Fonts, `st`, `METALS`, `FINISH`, `SURF` and the font loader are module-level; everything else (ring model, GL, m7, camera, API) lives inside `mount()` and is created per mounted canvas. Names must be unique across files.
+- No imports or bundler inside the engine: the builds paste `mod/m1_util.js`, `mod/m7_struct.js` then `mod/m8_ui3d.js` at `/*@@INCLUDE@@*/`, which sits inside `mount()`. Fonts, `st`, `METALS`, `FINISH`, `SURF` and the font loader are module-level; everything else (ring model, GL, m7, camera, API) lives inside `mount()` and is created per mounted canvas. Names must be unique across files.
 - Fonts are embedded as base64 (`__F_<NAME>__` placeholders). No network is used at run time.
 - The site serves the engine **unbundled** from `public/engines/`. Never move it into the React bundle: minification would break the STL and FEM workers, which are built from `Function.toString()` (§7).
 
@@ -79,6 +80,8 @@ The page is the studio: the canvas fills the window (`.stage`), the page backgro
 | Studio | surface (`surface` studio/onyx/blush), lens (`lens` standard/fisheye; with the fisheye, angle of view `fov` 120–180°), pose (`pose` lying/standing as Flat/Standing), light (`exposure`), focus blur (`dof`), turntable (`turn`), Reset view, Save image |
 | Share & 3D file | Copy link (`?d=`), STL quality Draft 0.12 / Standard 0.08 / Fine 0.055 + Download STL (`api.exportSTL`) |
 | Footer | price (from the engine's volume estimate, `lib/rings/lettered.ts` → `price`) with ≈ grams, **Add to bag** (disabled while pricing or when the letters are not all connected — a warning explains) |
+
+**Direct manipulation in 3D** (full panel only; `api.setInteractive(true)`): hovering the lettering or the plain back band draws a box bent around the ring (annular sector: very dark grey 4/4 dashed edges, faint walls, far edges fainter; light grey on Onyx) and sets the cursor (I-beam over letters, pointer over the band). **Clicking the letters** places a caret where you clicked and starts typing straight onto the ring: a hidden `<input>` (`.ghost-input`) holds the word, every keystroke goes to `set({text})` (live rebuild) and the engine draws a blinking caret on the letters' outer face (`setEditing`); on a lying ring the camera turns to keep the caret in view (`followCaret`). Clicking a part opens a card beside it on desktop (Lettering: style, between words, repeat, letter depth; Band: back band, band width, depth) or scrolls the phone sheet to the matching section. A selected part shows the **gumball** — an up/down double arrow on its top edge: drag along it to change `width` (the top edge follows the cursor; 0.5 mm steps, live label), or click an arrowhead for ±0.5 mm; the engine reports the change with a `params` event. Click empty space or press Esc to deselect. Drags shorter than 4 px count as clicks; longer ones orbit as before.
 
 Quiet extras: a bottom-left status ("Shaping", "Rendering · N") visible only while it changes; a one-time "Drag to rotate · Scroll or pinch to zoom" hint; toasts. Camera: drag = orbit (elevation 0.03–1.5 rad), wheel / pinch = distance (clamped to 32 mm … 2.5 × home; home = `homeDist()`, §5.3).
 
@@ -143,6 +146,7 @@ Additionally the constants `barT()` and `grvD()` exist in **`engine.js`** *and* 
 - `FS_DISP` (`displayPT()`, drawn straight to the canvas): `exposure → ACES-fit tone-map → gamma 2.2 → light vignette (0.55·|q|²) → 1/255 dither`. It is redrawn only while samples are being added; once converged the canvas keeps its last frame (Save image calls `displayPT()` again before `toBlob`). **No bloom, no chromatic aberration** (removed on request; §14).
 - Normal estimation epsilon is **0.06 mm** (`ringNormal`): smaller values produce ripples on the seam grooves.
 - `toLocal(p) = p − (0, cy, 0)` (then the standing-pose swap). The cutscene's hand capsules and ring lift transform were removed (§9).
+- **Studio floor** (2026-12-02, owner: "a realistic and very subtly rough in places floor surface"): `floorMat()` in `FS_PT` varies the floor per point (mm): ~4 cm soft patches 16 % glossier to 44 % rougher than the surface preset, ±3 % tonal mottling, and a ~0.4 mm micro-grain that tilts the normal by about 1–2° (visible only in glossy reflections). Applied to every floor hit, primary and reflected. This intentionally changed the studio render (the earlier pixel-identity references no longer apply to the floor).
 - **Fisheye lens** (`st.lens='fisheye'`, added 2026-12-02 at the owner's request: "a cool fisheye lens, very realistic"): primary rays use an **equisolid-angle projection** r = 2f·sin(θ/2) (the mapping of most real full-frame fisheyes), traced per ray, so it is true wide-angle perspective rather than an image warp. `fishGeom()` picks f (NDC units) so the free area's diagonal spans `st.fov` degrees (default 170); beyond 175° from the axis (only under the UI) the angle is held, so nothing goes black; `fishHome()` moves the camera in until the ring fills about half the free area (`minDist` drops to max(14, 1.25·bound) mm). Realism: corner softness (sampling footprint grows with θ²), natural falloff pow(cos(θ/2), 2.2) held at the visible corners (so areas under the UI do not go black), depth of field scaled by the focal-length ratio (a fisheye at the same f-number is almost all in focus; spherical focus surface), and the floor's distance fade for primary rays shortened from 650 to 240 mm (`uFogD`) so the curved horizon melts into the backdrop like a studio sweep instead of showing a hard disc edge. Switching lenses morphs: `fishMix` eases 0↔1 (~0.6 s) while the camera glides. **No colour fringing** — the owner had chromatic aberration removed on Dec 1 (§14); add it only if asked. With `fishMix = 0` the shader takes the original code path (the standard view stays pixel-identical).
 - **Framing beside the UI:** the page passes `insets` (CSS px it covers). `shiftNDC()` turns the free area's centre into `uShift`, subtracted from the primary-ray NDC (an off-axis "shift lens": perspective unchanged, 0 = centred exactly as before). `homeDist() = max(60, 8.4·rout) · max(1, 1.2/aspect_free) · H/h_free`, identical to the old formula with no insets.
 
@@ -197,15 +201,16 @@ Removed 2026-12-01 together with the street scene (§14, item 13). Export STL no
 
 Loading `public/engines/lettered.js` registers `window.RingEngines.lettered = {id, version, mount}` and fires `ringengine:loaded`. Types: `components/engine/types.ts`.
 
-`mount({canvas, initial, insets, on})` → `api` (or `null` if WebGL2 / float targets are missing; an `error` event says why). One mount at a time; `dispose()` first to mount again (React StrictMode does this in development).
+`mount({canvas, overlay, initial, insets, on})` → `api` (or `null` if WebGL2 / float targets are missing; an `error` event says why). One mount at a time; `dispose()` first to mount again (React StrictMode does this in development).
 - `initial`: any of the keys below, applied before the first build. `insets`: `{top,right,bottom,left}` CSS px covered by UI.
 - `api.set(patch)` — validates and clamps every key (numbers snapped to their step, enums checked, text cleaned), then does the minimum work: geometry keys rebuild after a debounce (text 220 ms, sliders 120 ms, toggles/fonts 10 ms), `pose` rebuilds and re-frames, `metal`/`load` re-run `applyStress`, view keys restart accumulation. Returns the new state.
 - Keys — product: `text repeat font gap us width thick shank metal finish bars bevel`; view: `surface pose exposure dof turn heat load lens fov`.
+- Direct manipulation (needs `overlay`, a 2D canvas the page stacks above the main one with `pointer-events: none`): `api.setInteractive(bool)`, `api.setEditing({active, caret})` (caret = index in the raw text), `api.select(part|null)` → bbox, `api.setOverlayStyle({line, wall, ink, halo, accent, label, labelBg, font})`.
 - `api.get()`, `api.setInsets(i)`, `api.resetView()`, `api.snapshot({size, type, quality, crop})` → `Promise<Blob>` (full canvas PNG, or a square crop around the ring), `api.exportSTL(quality)` (builds in a worker and downloads; `stl` events), `api.saveSTLAgain()`, `api.catalog()` (font/metal/finish/surface ids — the site checks its option lists against it), `api.dispose()`.
-- Events `on(type, data)`: `ready` {state} · `busy` bool · `ring` {ok, pieces, mode, diameter, letterHeight, letterScale, repeats, widthScale, shank} · `structure` · `analysis` · `volume` {mm3} · `samples` {count, max} (every frame it changes) · `stl` {phase progress/done/error…} · `interact` {kind} · `error` {message, recoverable}.
+- Events `on(type, data)`: `ready` {state} · `busy` bool · `ring` {ok, pieces, mode, diameter, letterHeight, letterScale, repeats, widthScale, shank} · `structure` · `analysis` · `volume` {mm3} · `samples` {count, max} (every frame it changes) · `stl` {phase progress/done/error…} · `interact` {kind} · `hover` {part} · `select` {part, bbox (CSS px), caret} · `params` {…} (a value the engine changed itself, e.g. `width` from the gumball) · `error` {message, recoverable}. Parts: `letters`, `band` (the plain back shank; only in shank mode).
 
 Test hooks (dev harness and site alike): `window.__lettered` = `{api, st, rebuild, cam, defaultView, resetAccum, count, fc, busy, render(), sizeTargets, zoom(mm,az,el), maxSamples (setter), ring (=RING), fem (=FEM_STATE), exportSTL, applyStress, runAnalysis, femSolve, makeSDF}`; `dev.html` also records every event in `window.__events`.
-`RING` = `{data, W, H, ppm, Hs, rmid, rin, g, plan, joints[], cap, nComp, analysis{…}, utilField, utilGrid}`; `FEM_STATE` = `{job, worker, res, timer, busy}`.
+`RING` = `{data, W, H, ppm, Hs, rmid, rin, g, plan, joints[], cap, inst[] (glyph instances), text, pieceRaw[] (raw char index per piece), nComp, analysis{…}, utilField, utilGrid}`; `FEM_STATE` = `{job, worker, res, timer, busy}`.
 
 ---
 
@@ -316,5 +321,7 @@ Terrain-signet variants (contour/terraced mode; bathymetry; **mirrored intaglio 
 | STL quality, repair, delivery | `buildMesh`, `finishMesh`, `exportSTL`, `deliverSTL`, `zipOne` (m7) |
 | Camera / zoom / framing | `getCamera()`, `homeDist()`, `shiftNDC()`, `insets`, `MIN_DIST` / `maxDist()` and the pointer/wheel handlers in `engine.js` |
 | Frame loop | `frame()` in `engine.js` |
+| Hover / click / caret / gumball | `mod/m8_ui3d.js` (`pickAt`, `partBox`, `caretX`, `gizmoGeom`, `drawOverlay`) + pointer handlers in `engine.js`; site: `components/configurator/Configurator.tsx` (hidden input, part card) |
+| Studio floor material | `floorMat()` in `FS_PT` |
 
 Shader uniform names that matter: `uShift, uSDF, uStress, uRmid, uHalfT, uStripH, uRR, uStep, uBarT, uGrvD, uHeat, uBoundR, uBoundH, uCy, uStanding, uF0, uRough, uFloorAlb, uFloorRough, uBgLo, uBgHi, uAmb, uEnvI, uAperture, uFocus, uTan, uMaxB, uSeed, uCount`.

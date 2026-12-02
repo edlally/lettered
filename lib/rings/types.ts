@@ -27,6 +27,8 @@ export interface RingDefinition<D extends Record<string, unknown> = Record<strin
   /** Price in minor units (pence), from the design and its material volume. */
   price(design: D, volumeMm3: number): number;
   grams(design: D, volumeMm3: number): number;
+  /** Optional: a text parameter the customer can type straight onto the ring in 3D (and how to clean what they type). */
+  editableText?: { key: keyof D & string; clean(value: string): string };
   /** Optional: option ids the site offers that the engine does not know (logged in development). */
   checkCatalog?(catalog: { fonts: { id: string }[]; metals: string[]; finishes: string[] }): string[];
 }

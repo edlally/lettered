@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
-import type { PanelProps } from '@/components/configurator/types';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { PanelProps, PartCardProps } from '@/components/configurator/types';
+import { PartCardFrame } from '@/components/ui/PartCard';
 import { Chips, Section, Segmented, Slider, Swatches, Tiles, Toggle } from '@/components/ui/controls';
 import { Guide, type GuideStep } from '@/components/ui/Guide';
 import { formatPrice } from '@/lib/money';
@@ -76,6 +77,16 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
   const a = p.analysis && p.analysis.state === 'done' ? p.analysis : null;
   const s = p.structure;
   const shankApplies = !v.repeat && r?.mode === 'shank';
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!p.focus) return;
+    const el = bodyRef.current?.querySelector<HTMLElement>(`[data-sec="${p.focus.section}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.classList.add('is-focus');
+    const t = setTimeout(() => el.classList.remove('is-focus'), 1600);
+    return () => clearTimeout(t);
+  }, [p.focus]);
 
   const barsHint = !s || s.mode === 'plain' || s.joints === 0 ? 'No letter joints to reinforce'
     : v.bars ? (s.bars ? `${s.bars} thin joint${s.bars > 1 ? 's' : ''} reinforced from inside` : 'Every joint is already solid')
@@ -105,14 +116,14 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
         <p className="product-tag">Rings built from the letters themselves</p>
       </div>
 
-      <div className="panel-body">
-        <Section title="Word" index={i++}>
+      <div className="panel-body" ref={bodyRef}>
+        <Section id="word" title="Word" index={i++}>
           {p.word}
           <Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} />
           {r && r.letterScale < 99 && <p className="note">Letters scaled to {r.letterScale}% to fit.</p>}
         </Section>
 
-        <Section title="Lettering" index={i++}>
+        <Section id="lettering" title="Lettering" index={i++}>
           {p.fonts}
           {v.text.trim().includes(' ') && (
             <div className="row-label">
@@ -122,21 +133,21 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
           )}
         </Section>
 
-        <Section title="Metal" aside={p.metalLabel} index={i++}>
+        <Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>
           {p.metals}
           <div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div>
         </Section>
 
-        <Section title="Size" index={i++}>{p.size}</Section>
+        <Section id="size" title="Size" index={i++}>{p.size}</Section>
 
-        <Section title="Fit" index={i++}>
+        <Section id="fit" title="Fit" index={i++}>
           <Slider label="Band width" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={`${v.width.toFixed(1)} mm`} />
           <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={`${v.thick.toFixed(1)} mm`} />
           <Slider label="Back band" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={`${v.shank}%`}
             disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
         </Section>
 
-        <Section title="Strength" index={i++}>
+        <Section id="strength" title="Strength" index={i++}>
           <Toggle label="Reinforce thin joints" hint={barsHint} checked={v.bars} onChange={(bars) => p.update({ bars })} />
           <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
           <Toggle label="Stress preview" hint="Simulated squeeze test" checked={v.heat} onChange={(heat) => p.update({ heat })} />
@@ -153,7 +164,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
           )}
         </Section>
 
-        <Section title="Studio" index={i++}>
+        <Section id="studio" title="Studio" index={i++}>
           <div className="row-label">
             <span>Surface</span>
             <Swatches label="Surface" options={SURFACES} value={v.surface} onChange={(surface) => p.update({ surface })} />
@@ -178,7 +189,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
           </div>
         </Section>
 
-        <Section title="Share & 3D file" index={i++}>
+        <Section id="share" title="Share & 3D file" index={i++}>
           <div className="btn-row">
             <button type="button" className="btn sm" onClick={p.actions.copyLink}>Copy link</button>
           </div>
@@ -206,5 +217,36 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
         </div>
       </div>
     </>
+  );
+}
+
+/** Card beside the part of the ring the customer clicked: the lettering, or the plain back band. */
+export function LetteredPartCard(p: PartCardProps) {
+  const v = p.params as LetteredParams;
+  const shankApplies = !v.repeat && p.ring?.mode === 'shank';
+  if (p.part === 'letters') {
+    return (
+      <PartCardFrame title="Lettering" onClose={p.onClose}>
+        <p className="card-hint">{p.editing ? 'Type to change the word on the ring.' : 'Click the letters to type.'}</p>
+        <Tiles label="Lettering style" options={FONTS} value={v.font} onChange={(font) => p.update({ font })} sample="ABC" fontOf={fontOf} />
+        {v.text.trim().includes(' ') && (
+          <div className="row-label">
+            <span>Between words</span>
+            <Segmented label="Between words" options={GAPS} value={v.gap} onChange={(gap) => p.update({ gap })} />
+          </div>
+        )}
+        <div className="gap-top"><Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} /></div>
+        <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={`${v.thick.toFixed(1)} mm`} />
+      </PartCardFrame>
+    );
+  }
+  return (
+    <PartCardFrame title="Band" onClose={p.onClose}>
+      <Slider label="Back band" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={`${v.shank}%`}
+        disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
+      <Slider label="Band width" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={`${v.width.toFixed(1)} mm`} />
+      <Slider label="Depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={`${v.thick.toFixed(1)} mm`} />
+      <p className="card-hint">Or drag the arrows on the ring to change the width.</p>
+    </PartCardFrame>
   );
 }

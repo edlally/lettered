@@ -1,9 +1,9 @@
 (()=>{
 'use strict';
 /* Lettered ring engine (headless).
-   The page loads this script, then calls  RingEngines.lettered.mount({canvas, initial, insets, on})  and drives the
+   The page loads this script, then calls  RingEngines.lettered.mount({canvas, overlay, initial, insets, on})  and drives the
    returned api with  api.set({...}).  Everything it reports goes through  on(type, data):
-     ready · busy · ring · structure · analysis · volume · samples · stl · interact · error
+     ready · busy · ring · structure · analysis · volume · samples · stl · interact · hover · select · params · error
    See HANDOFF.md §10 for the full contract. */
 const ENGINE={id:'lettered',version:1};
 let host={on:null},mounted=false;
@@ -170,7 +170,7 @@ function rasterize(g,plan){
       draw(pieces[i],shift+(xs[i]+k*P)*s,0,s);
     }
   }
-  info.joints=analyseJoints(g,plan,inst,W);
+  info.joints=analyseJoints(g,plan,inst,W);info.inst=inst;
   if(st.bars&&plan.mode!=='plain'){cx[2].fillStyle='#fff';
     for(const j of info.joints) if(j.bar) for(const o of [-W,0,W]) cx[2].fillRect(j.bar.x0+o,j.bar.y0,j.bar.x1-j.bar.x0,j.bar.y1-j.bar.y0);}
   if(st.bevel&&plan.mode!=='plain'){const c1=cx[1];c1.strokeStyle='#fff';c1.lineWidth=2;c1.lineCap='round';c1.lineJoin='round';
@@ -333,6 +333,22 @@ vec3 sampleVNDF(vec3 Ve,float al,vec2 u){
   return normalize(vec3(al*Nh.x,al*Nh.y,max(0.0,Nh.z)));
 }
 float G1(float c,float al){return 2.0*c/(c+sqrt(al*al+(1.0-al*al)*c*c));}
+/* ----- studio floor: very subtle real-world imperfection (coordinates in mm) -----
+   soft patches where the finish is a touch rougher, faint tonal mottling, and a fine micro-grain that tilts the normal
+   by a degree or two, which only shows in glossy reflections. */
+float h21(vec2 i){uvec2 q=uvec2(mod(i,65536.0));return float(pcg(q.x*1597334677u^pcg(q.y)))*(1.0/4294967295.0);}
+float vnoise(vec2 x){vec2 i=floor(x),f=fract(x),u=f*f*(3.0-2.0*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),u.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),u.x),u.y);}
+float fbm3(vec2 x){return 0.5*vnoise(x)+0.3*vnoise(x*2.07+11.3)+0.2*vnoise(x*4.13+5.7);}
+void floorMat(vec2 x,inout vec3 N,inout float rough,inout vec3 alb){
+  float patchy=smoothstep(0.38,0.78,fbm3(x*(1.0/38.0)));        /* ~4 cm patches */
+  rough*=0.84+0.6*patchy;
+  alb*=1.0+0.07*(fbm3(x*(1.0/7.0)+31.0)-0.5);                    /* faint mottling, about ±3 % */
+  vec2 g=x*(1.0/0.42);const float e=0.25;                        /* micro-grain, ~0.4 mm */
+  float n0=vnoise(g),nx=vnoise(g+vec2(e,0.0)),nz=vnoise(g+vec2(0.0,e));
+  float k=0.012*(0.6+0.8*patchy);
+  N=normalize(vec3(-(nx-n0)/e*k,1.0,-(nz-n0)/e*k));
+}
 
 vec3 heatCol(float u){
   u=clamp(u,0.0,1.3);
@@ -362,13 +378,14 @@ vec3 trace(vec3 ro,vec3 rd){
     float tF=rd.y<-1e-5?-ro.y/rd.y:1e9;
     if(tR>=1e8&&tF>=1e8){ L+=T*(b==0?bgc:envMap(rd)); break; }
     vec3 p,N; bool floorHit=tF<tR;
-    if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0)fog=1.0-exp(-tF/uFogD);}
+    float fRough=uFloorRough; vec3 fAlb=uFloorAlb;
+    if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0)fog=1.0-exp(-tF/uFogD); floorMat(p.xz,N,fRough,fAlb);}
     else{p=ro+rd*tR;N=nR;}
     vec3 V=-rd; if(dot(N,V)<0.0)N=-N;
     vec3 tt,bt; basis(N,tt,bt);
     vec3 Vt=vec3(dot(V,tt),dot(V,bt),dot(V,N));
     if(floorHit||uHeat>0.5){
-      float frg=floorHit?uFloorRough:0.3; vec3 fal=floorHit?uFloorAlb:heatAlb*0.92;
+      float frg=floorHit?fRough:0.3; vec3 fal=floorHit?fAlb:heatAlb*0.92;
       float F=0.04+0.96*pow(1.0-max(Vt.z,0.0),5.0);
       if(rnd()<F){
         float al=max(frg*frg,0.003);
@@ -522,7 +539,8 @@ async function rebuild(){
     const cc=countComponents(masks,g.Wpx,g.Hpx);
     const W=g.Wpx,H=g.Hpx; const data=new Float32Array(W*H*4).fill(2);
     for(let c=0;c<4;c++){const s=sdfChannel(masks[c],W,H,g.ppm); if(s) for(let i=0;i<W*H;i++)data[i*4+c]=s[i];}
-    RING={data,W,H,ppm:g.ppm,Hs:g.Hs,rmid:g.rmid,rin:g.rin,g,plan,joints:info.joints||[],cap:plan.cap};
+    RING={data,W,H,ppm:g.ppm,Hs:g.Hs,rmid:g.rmid,rin:g.rin,g,plan,joints:info.joints||[],cap:plan.cap,
+      inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap)};
     gl.bindTexture(gl.TEXTURE_2D,sdfTex);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,W,H,0,gl.RGBA,gl.FLOAT,data);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -577,6 +595,7 @@ function frame(now){
   if(!alive)return;
   requestAnimationFrame(frame);
   const dt=Math.min(0.05,(now-last)/1000);last=now;
+  drawOverlay(now,!!(down&&down.gizmo&&down.gizmo.dragging));stepCaretFollow(dt);
   if(building||!targets[0])return;
   const prevD=cam.dist;cam.dist=Math.exp(lerp(Math.log(cam.dist),Math.log(cam.dgoal),1-Math.exp(-dt*8)));
   if(Math.abs(Math.log(cam.dist/prevD))>1e-4)resetAccum();
@@ -597,17 +616,28 @@ function frame(now){
 /* -------------------------------------------------------------- interaction */
 function bump(){interacting=true;if(!draft){draft=true;sizeTargets();}clearTimeout(idleTimer);
   idleTimer=setTimeout(()=>{interacting=false;draft=false;sizeTargets();resetAccum();},260);resetAccum();}
-const ptrs=new Map();let pinch0=0,dist0=0;const ac=new AbortController(),on={signal:ac.signal};
-canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+const ptrs=new Map();let pinch0=0,dist0=0,down=null;const ac=new AbortController(),on={signal:ac.signal};
+const cssPt=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
+canvas.addEventListener('pointerdown',e=>{e.preventDefault();/* no compatibility mouse events: a tap must not take focus away from the word being typed */canvas.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+  down=ptrs.size===1?{x:e.clientX,y:e.clientY,moved:false,gizmo:uiPointerDown(cssPt(e))}:null;
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];pinch0=Math.hypot(a[0]-b[0],a[1]-b[1]);dist0=cam.dgoal;}emit('interact',{kind:'pointer'});},on);
 canvas.addEventListener('pointermove',e=>{
-  if(!ptrs.has(e.pointerId))return; const p=ptrs.get(e.pointerId);
-  if(ptrs.size===1){cam.az-=(e.clientX-p[0])*0.006;cam.el=Math.min(1.5,Math.max(0.03,cam.el+(e.clientY-p[1])*0.005));bump();}
+  if(!ptrs.has(e.pointerId)){uiHover(cssPt(e));return;}
+  const p=ptrs.get(e.pointerId);
+  if(down&&!down.moved&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>4)down.moved=true;
+  if(ptrs.size===1&&down&&down.gizmo){if(down.moved)uiGizmoDrag(cssPt(e),down.gizmo);ptrs.set(e.pointerId,[e.clientX,e.clientY]);return;}
+  if(ptrs.size===1&&(!down||down.moved)){cam.az-=(e.clientX-p[0])*0.006;cam.el=Math.min(1.5,Math.max(0.03,cam.el+(e.clientY-p[1])*0.005));bump();}
   ptrs.set(e.pointerId,[e.clientX,e.clientY]);
   if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);cam.dist=cam.dgoal=Math.min(maxDist(),Math.max(minDist(),dist0*pinch0/Math.max(d,1)));userZoomed=true;bump();}
 },on);
-const endp=e=>{ptrs.delete(e.pointerId);};
+const endp=e=>{
+  const d=down,click=!!d&&!d.moved&&ptrs.size===1&&e.type==='pointerup';ptrs.delete(e.pointerId);down=null;
+  if(d&&d.gizmo){uiGizmoUp(d.gizmo,click);uiHover(cssPt(e));return;}
+  if(click)uiClick(cssPt(e));
+  if(e.pointerType==='mouse')uiHover(cssPt(e));
+};
 canvas.addEventListener('pointerup',endp,on);canvas.addEventListener('pointercancel',endp,on);
+canvas.addEventListener('pointerleave',()=>{if(!ptrs.size&&ui.hover){ui.hover=null;ui.gizmoHot=null;emit('hover',{part:null});setCursor();}},on);
 canvas.addEventListener('wheel',e=>{e.preventDefault();const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(maxDist(),Math.max(minDist(),cam.dgoal*Math.exp(dy*0.0017)));userZoomed=true;bump();emit('interact',{kind:'zoom'});},{passive:false,signal:ac.signal});
 const ro=new ResizeObserver(()=>{rw=0;sizeTargets();if(!userZoomed&&RING)cam.dgoal=homeDist();});ro.observe(canvas);
 
@@ -665,12 +695,21 @@ function snapshot(o){
 }
 function dispose(){
   if(!alive)return;alive=false;mounted=false;
-  ac.abort();ro.disconnect();clearTimeout(rbTimer);clearTimeout(idleTimer);
+  ac.abort();ro.disconnect();clearTimeout(rbTimer);clearTimeout(idleTimer);if(ui.hoverRaf)cancelAnimationFrame(ui.hoverRaf);
+  if(ui.ctx){ui.ctx.setTransform(1,0,0,1,0,0);ui.ctx.clearRect(0,0,ui.overlay.width,ui.overlay.height);}canvas.style.cursor='';
   if(typeof FEM_STATE!=='undefined'){clearTimeout(FEM_STATE.timer);if(FEM_STATE.worker){FEM_STATE.worker.terminate();FEM_STATE.worker=null;}}
   if(window.__lettered&&window.__lettered.api===api)delete window.__lettered;
   host={on:null};
 }
+/* direct manipulation (m8): the page turns it on, reports the caret while it edits the word, and may clear the selection */
+function setInteractive(v){ui.interactive=!!v;if(!ui.interactive){ui.hover=null;ui.sel=null;ui.edit=null;ui.gizmoHot=null;canvas.style.cursor='';}}
+function setEditing(o){
+  if(o&&o.active){const c=Math.max(0,o.caret|0);if(!ui.edit||ui.edit.caret!==c||ui.edit.text!==st.text){ui.edit={caret:c,text:st.text,followed:false};ui.editAt=performance.now();}if(ui.sel!=='letters')ui.sel='letters';}
+  else ui.edit=null;
+}
+function select(part){ui.sel=part==='letters'||part==='band'?part:null;if(ui.sel!=='letters')ui.edit=null;return ui.sel?bboxOf(ui.sel):null;}
 const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),setInsets,
+  setInteractive,setEditing,select,setOverlayStyle:o=>{Object.assign(ui.style,o||{});},
   resetView:()=>{userZoomed=false;defaultView(true);},
   snapshot,exportSTL,saveSTLAgain:()=>deliverSTL(),
   catalog:()=>({fonts:Object.keys(FONTS).map(k=>({id:k,label:FONTS[k].label,family:`RF-${k}`})),metals:Object.keys(METALS),finishes:Object.keys(FINISH),surfaces:Object.keys(SURF)}),
@@ -678,7 +717,8 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
 
 /* --------------------------------------------------------------------- boot */
 applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
-window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF};
+if(host.overlay&&host.overlay.getContext){ui.overlay=host.overlay;ui.ctx=host.overlay.getContext('2d');}
+window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
 mounted=true;
 (async()=>{
   await fontsReady(); if(!alive)return;

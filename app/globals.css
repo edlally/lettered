@@ -67,6 +67,7 @@ h1, h2, h3, p { margin: 0; }
   touch-action: none; cursor: grab; outline: none;
 }
 .stage canvas.is-visible { opacity: 1; }
+.stage canvas.overlay { opacity: 1; pointer-events: none; transition: none; }
 .stage canvas:active { cursor: grabbing; }
 .loader {
   position: absolute; top: 50%; left: calc((100% - var(--panel-w) - var(--edge) - 24px) / 2);
@@ -229,6 +230,25 @@ h1, h2, h3, p { margin: 0; }
 .btn.block { width: 100%; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .sec .btn.block { margin-top: 12px; }
+
+/* ─── direct manipulation: typing on the ring, part card ─── */
+.ghost-input { position: fixed; left: 50%; top: 40%; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; pointer-events: none; caret-color: transparent; }
+.part-card {
+  position: fixed; z-index: 25; width: 292px; max-height: calc(100dvh - 104px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 16px 18px 18px; border-radius: 20px; border: 1px solid var(--glass-border); background: var(--glass); box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(150%); backdrop-filter: blur(24px) saturate(150%);
+  animation: cardIn 0.45s var(--ease) both;
+}
+.part-card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.part-card-head h3 { font: 500 22px/1 var(--font-serif), Georgia, serif; }
+.part-card-body .slider { margin-top: 14px; }
+.part-card-body .tiles { margin-top: 12px; }
+.card-hint { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.part-card-body .card-hint:last-child { margin-top: 12px; }
+.icon-btn.sm { height: 32px; min-width: 32px; padding: 0 6px; }
+@keyframes cardIn { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+.sec.is-focus { animation: secFocus 1.6s var(--ease); border-radius: 14px; }
+@keyframes secFocus { 0%, 40% { background: var(--fill-2); } 100% { background: transparent; } }
 
 /* ─── price + buy ─── */
 .buy { display: flex; align-items: center; gap: 16px; }
