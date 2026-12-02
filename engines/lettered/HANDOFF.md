@@ -258,6 +258,8 @@ Acceptance checklist: (1) builds OK, no `pageerror`; (2) studio render unchanged
 
 ## 13. Publishing and hosting
 
+**Source of truth:** the private GitHub repository `edlally/lettered`, branch `main`. Every delivered version is a tagged commit (`v0-original` = the owner's upload … `v6-guide-editing`); see the site README for going back. The owner views it locally with `npm run live` (Next dev server + engine watcher + a `git pull --ff-only` every 20 s), so pushing to `main` is how changes reach them — engine rebuilds hot-swap in the open page via the `?v=` hash in `generated/engines.ts`.
+
 **Live preview:** private Claude artifact "Lettered — rings built from the letters themselves", slug `0287cf2e-29d3-4678-88ce-c4956fbc21ed`, URL `https://claude.ai/artifact/1K8B7zbcXYYCAY9pdBop6Y`, capability `downloads`. It is the **static preview build** (`npm run build:artifact` → `artifact/`): root page only, relative paths, `_next/` renamed to `next/` (the host refuses `_` paths), no server routes, so checkout shows "switched off in this preview". To update: `get_artifact`/`list_files` → live version; `publish_files(slug, base_version, mode "replace", files = every file in artifact/ relative to it)`.
 
 **Real hosting** (needed for checkout): a Node host for `npm run build` / `npm start`, e.g. Vercel (import the repo; defaults work). Environment variables: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` (webhook endpoint `/api/stripe/webhook`, event `checkout.session.completed`), optional `SITE_URL` (canonical origin for Stripe's return URLs). Without the Stripe key the site works and checkout answers 503.

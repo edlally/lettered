@@ -50,7 +50,7 @@ buildAll();
 
 if (process.argv.includes('--watch')) {
   let timer = null;
-  console.log('engines: watching engines/ (reload the browser after each rebuild)');
+  console.log('engines: watching engines/ (open pages swap in each rebuild by themselves)');
   watch(ENGINES, { recursive: true }, (_e, file) => {
     if (!file || !/(engine\.js|mod[\\/].+\.js|fonts[\\/].+\.b64|build\.py)$/.test(file)) return;
     clearTimeout(timer);
