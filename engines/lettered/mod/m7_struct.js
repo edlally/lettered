@@ -14,12 +14,15 @@ function glyphRuns(rec){
 /* Every neighbouring pair of glyphs is a joint. A joint is "weak" when the two letters only kiss over a short run of rows.
    For each weak joint we look for a band of rows well away from the contact patch (the opposite side on the height axis,
    where there is open space and no material) and bridge it with a thin bar that sinks into both letters. */
+/* Bar cross-section: never under 1.3 mm either way (castability), a little taller for large letters.
+   The radial depth is barT() (engine.js); the height along the finger is hbMM. */
+function barDims(ppm,capMM){const hbMM=Math.max(1.3,Math.min(1.6,0.13*capMM));return {ppm,hbMM,hbPx:Math.max(3,Math.round(hbMM*ppm)),anchPx:0.55*ppm};}
 function analyseJoints(g,plan,inst,W){
   const out=[];if(plan.mode==='plain'||inst.length<1)return out;
   const ppm=g.ppm,capPx=plan.cap,capMM=capPx/ppm;
   const pairs=[];for(let i=0;i<inst.length-1;i++)pairs.push([inst[i],inst[i+1]]);
   if(plan.mode==='cyc')pairs.push([inst[inst.length-1],Object.assign({},inst[0],{X:inst[0].X+W})]);
-  const hbMM=Math.max(0.7,Math.min(1.0,0.12*capMM)),hbPx=Math.max(3,Math.round(hbMM*ppm)),anchPx=0.55*ppm;
+  const {hbPx,anchPx}=barDims(ppm,capMM);
   for(const [A,B] of pairs){
     glyphRuns(A.rec);glyphRuns(B.rec);
     const h=A.rec.h,xa=new Float32Array(h),xb=new Float32Array(h),ra=new Float32Array(h),rb=new Float32Array(h),ok=new Uint8Array(h);
@@ -32,7 +35,8 @@ function analyseJoints(g,plan,inst,W){
     const seam=[],minRun=Math.max(3,Math.round(0.9*ppm)),ext=0.2*ppm;let run=null;
     const flush=()=>{if(run&&run.length>=minRun){const a=run[0],b=run[run.length-1];seam.push([[a[0],a[1]-ext],...run,[b[0],b[1]+ext]]);}run=null;};
     for(let r=0;r<h;r++){if(ok[r]&&xb[r]-xa[r]<=0.75){(run||(run=[])).push([(xa[r]+xb[r])/2,A.Y+r+0.5]);}else flush();}flush();
-    const jt={seam:seam.length?seam:null,a:A.rec.ch,b:B.rec.ch,x:cnt?xs/cnt:(B.X+B.rec.minL*B.s),contactMM,weak:contactMM<0.34*capMM,bar:null,barMM:0};
+    const jt={seam:seam.length?seam:null,a:A.rec.ch,b:B.rec.ch,x:cnt?xs/cnt:(B.X+B.rec.minL*B.s),contactMM,weak:contactMM<0.34*capMM,bar:null,barMM:0,
+      rows:{xa,xb,ra,rb,ok,h,Y:A.Y}};
     if(jt.weak){
       const tryBand=(minMeat,aMax)=>{let best=null;
         for(let s0=0;s0+hbPx<h;s0++){
@@ -50,6 +54,50 @@ function analyseJoints(g,plan,inst,W){
     out.push(jt);
   }
   return out;
+}
+
+/* ---------------------------------------------------------------- connectors (bars the customer places)
+   st.conns = [{k, y}]: k = which gap in the word (0 = between the 1st and 2nd letter; with a repeated word, the same gap
+   in every repeat), y = height of the bar's centre in mm from the ring's mid-plane (+ = towards the top edge).
+   A connector is drawn like an automatic bar (mask channel 2, inset from the inside, barT() deep), so the renderer,
+   stress analysis, STL and price all include it. It is only placed where it is needed (the two letters are not
+   already joined across its rows) and fits (both letters have material to anchor to, span ≤ the letter height);
+   a requested height that doesn't fit slides to the nearest one that does. */
+function connFit(jt,s0,d,capPx){
+  const R=jt.rows;if(!R||s0<0||s0+d.hbPx>R.h)return null;
+  let xl=1e9,xr=-1e9,aM=1e9,bM=1e9,gMax=-1e9;
+  for(let r=s0;r<s0+d.hbPx;r++){if(!R.ok[r])return null;const ga=R.xa[r],gb=R.xb[r];
+    if(ga<xl)xl=ga;if(gb>xr)xr=gb;if(R.ra[r]<aM)aM=R.ra[r];if(R.rb[r]<bM)bM=R.rb[r];if(gb-ga>gMax)gMax=gb-ga;}
+  if(gMax<=0.75||aM<0.15*d.ppm||bM<0.15*d.ppm||xr-xl>capPx)return null;
+  const aE=Math.min(d.anchPx,aM*0.85),bE=Math.min(d.anchPx,bM*0.85);
+  return {x0:xl-aE,x1:xr+bE,y0:R.Y+s0,y1:R.Y+s0+d.hbPx};
+}
+function connNearest(jt,s0,d,capPx){const h=jt.rows?jt.rows.h:0;
+  for(let o=0;o<=h;o++){if(connFit(jt,s0-o,d,capPx))return s0-o;if(o&&connFit(jt,s0+o,d,capPx))return s0+o;}return -1;}
+/* which joints a connector k lands on: one in a word with a back band, the same gap in every repeat otherwise */
+function connJoints(R,k){const J=R.joints||[];if(!(k>=0))return [];
+  if(R.plan.mode==='cyc'){const m=R.plan.pieces.length;if(k>=m)return [];const o=[];for(let i=k;i<J.length;i+=m)o.push(i);return o;}
+  return k<J.length?[k]:[];}
+const connGapCount=R=>R.plan.mode==='plain'?0:R.plan.mode==='cyc'?Math.min(R.plan.pieces.length,(R.joints||[]).length):(R.joints||[]).length;
+const connRowY=(R,row)=>(R.H/2-row)/R.ppm;                         /* strip row -> mm from the mid-plane */
+/* place every connector into the bar mask; returns what was placed, for the ring event, picking and the overlay */
+function placeConns(R,ctx){
+  const out=[],d=R.barD,capPx=R.plan.cap,W=R.W;
+  (st.conns||[]).forEach(c=>{
+    const info={k:c.k,y:c.y,ok:false,a:null,b:null,rects:[]};
+    for(const ji of connJoints(R,c.k)){const jt=R.joints[ji];if(!jt.rows)continue;
+      const want=Math.round(R.H/2-c.y*R.ppm-jt.rows.Y-d.hbPx/2),s0=connNearest(jt,want,d,capPx);if(s0<0)continue;
+      const rc=connFit(jt,s0,d,capPx);ctx.fillStyle='#fff';for(const o of [-W,0,W])ctx.fillRect(rc.x0+o,rc.y0,rc.x1-rc.x0,rc.y1-rc.y0);
+      if(!info.ok){info.ok=true;info.y=+connRowY(R,rc.y0+d.hbPx/2).toFixed(2);info.a=jt.a;info.b=jt.b;}
+      info.rects.push(Object.assign({ji},rc));}
+    out.push(info);});
+  return out;
+}
+/* how many gaps in the word could take a connector */
+function connSpots(R){let n=0;const d=R.barD;
+  for(let k=0;k<connGapCount(R);k++){const jt=R.joints[k];if(!jt.rows)continue;let ok=false;
+    for(let s0=0;s0+d.hbPx<=jt.rows.h&&!ok;s0++)if(connFit(jt,s0,d,R.plan.cap))ok=true;if(ok)n++;}
+  return n;
 }
 
 /* ---------------------------------------------------------------- JS twin of the shader's ring SDF */
@@ -495,7 +543,7 @@ let stlBusy=false;
 /* The mesh build is pure number-crunching, so it runs in a Web Worker (the page stays responsive); if workers are unavailable it falls back to the main thread. */
 function meshWorkerSource(){
   return ['const window=self;let st={};',
-    'const barT=()=>Math.max(0.6,0.5*st.thick);',
+    'const barT='+barT.toString()+';',
     'const grvD=()=>st.bevel?Math.min(0.24,0.13*st.thick):0;',
     'const yieldMicro=()=>new Promise(r=>setTimeout(r,0));','const M_DBG={};',
     'const EK='+EK.toString()+';','const edgeOK='+edgeOK.toString()+';',
@@ -526,7 +574,7 @@ async function exportSTL(hT){
   try{
     prog(0);await yieldMicro();
     const R=RING,mt=METALS[st.metal];
-    const nm=(st.text.trim().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'')||'RING')+'_US'+st.us;
+    const nm=(st.text.trim().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'')||'RING')+'_UK-'+ukLabel(st.uk).replace('½','-half');
     const job=meshJob(R,hT||0.08,nm,prog);
     const res=await job;
     if(res.err)throw res.err;

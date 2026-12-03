@@ -1,3 +1,6 @@
+import { HDRIS } from '@/generated/hdri';
+import { asset } from './site';
+
 /** The studio every ring is shown in (shared by all ring engines).
     bg is the rendered environment's average colour, used behind the canvas so the page and the render blend. */
 export const SURFACES = [
@@ -18,3 +21,16 @@ export const POSES = [
   { id: 'lying', label: 'Flat' },
   { id: 'standing', label: 'Standing' },
 ] as const;
+
+/** Lighting: the studio's soft boxes, or an environment image (HDRI) from public/hdri/ when there is one. */
+export const LIGHTS = [
+  { id: 'hdri', label: 'HDRI' },
+  { id: 'studio', label: 'Studio' },
+] as const;
+export const HDRI_OPTIONS = HDRIS.map((h) => ({ id: asset(`hdri/${h.file}`), label: h.label }));
+/** View defaults for lighting: the first HDRI if there is one. */
+export const LIGHT_DEFAULTS = {
+  light: HDRI_OPTIONS.length ? 'hdri' : 'studio',
+  hdri: HDRI_OPTIONS[0]?.id ?? '',
+  hdriRot: 0,
+};

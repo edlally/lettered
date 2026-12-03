@@ -27,6 +27,15 @@ export interface RingDefinition<D extends Record<string, unknown> = Record<strin
   /** Price in minor units (pence), from the design and its material volume. */
   price(design: D, volumeMm3: number): number;
   grams(design: D, volumeMm3: number): number;
+  /** Optional: turns a design saved by an older version (links, bags) into this version's, or null if it cannot. */
+  migrate?(design: Record<string, unknown>, fromVersion: number): Record<string, unknown> | null;
+  /** Optional: the ring size, picked in the bag. A null value means "not chosen yet"; checkout asks for it. */
+  size?: {
+    key: keyof D & string;
+    options: { value: number; label: string; also: string }[];
+    /** Factor for the material volume when the size changes from the design's current one to `to`. */
+    volumeScale(design: D, to: number): number;
+  };
   /** Optional: a text parameter the customer can type straight onto the ring in 3D (and how to clean what they type). */
   editableText?: { key: keyof D & string; clean(value: string): string };
   /** Optional: option ids the site offers that the engine does not know (logged in development). */

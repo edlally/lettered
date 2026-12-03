@@ -3,9 +3,12 @@
 A shop where customers design a procedural ring, watch it change live, and buy it. **Lettered** (rings built from the letters themselves) is the first ring type; the code is organised so more can be added.
 
 - **The page is the studio.** The path-traced ring fills the window; a frosted panel floats on the right (a bottom sheet on phones), with the logo slot and bag top right.
-- **Edit the ring itself.** Hover the lettering or the back band to see it outlined; click the letters and type straight onto the ring; click a part for its options; drag the up/down arrows to change the band width.
-- **Guided first.** The ring is shown on its own, then the panel walks through word → lettering → metal → size, then opens every option: fit, strength, studio, share link, STL.
-- **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The server re-validates and re-prices every design before payment.
+- **Edit the ring itself.** Hover the lettering or the back band to see it outlined; click the letters and type straight onto the ring; click a part for its options (the card glides to wherever it doesn't cover the ring); drag the up/down arrows to change the band width or a connector's height.
+- **Connectors.** *Add connector* (on the Lettering card, or Strength › Supports) shows two dashed lines where a bar would land between two letters; click to place it, drag its arrows to move it up or down, press Delete to remove it. Bars are at least 1.3 mm thick.
+- **Guided first.** The ring is shown on its own, then the panel walks through word → metal → review, then opens every option in three tabs: Design (word, metal), Strength (stress colours under a chosen force, supports, connectors, proportions), Studio (surface, lighting, pose, share link, STL).
+- **Camera.** The lens focuses by itself, like a real camera: zooming blurs and then sharpens, and after a big zoom out it sometimes overshoots and settles back.
+- **Lighting.** An HDRI in `public/hdri/` lights the ring (see the README there); without one, the studio soft boxes do.
+- **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The ring size is picked under each ring in the bag (UK sizes, with EU and US alongside); checkout waits until every ring has one. The server re-validates and re-prices every design before payment.
 
 ## See it live on your computer (one-time setup)
 
@@ -34,7 +37,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `5191067` | `v5-3d-editing` | editing the ring in 3D, textured floor |
 | `3ff7316` | `v6-guide-editing` | 3D editing from the first guided step |
 | `b5163f5` | | UI overhaul: guide ending in a review, tabbed panel, view bar |
-| latest `main` | | Strength tab, faster stress preview, band-width gumball, Block lettering only |
+| `82b24db` | | Strength tab, faster stress preview, band-width gumball, Block lettering only |
+| latest `main` | | connectors, UK sizes in the bag, autofocus, HDRI lighting, part card keeps clear of the ring |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
@@ -57,7 +61,8 @@ Node ≥ 20.9. Everything 3D runs on the visitor's device (WebGL2), so the serve
 
 | What | Where | Now |
 |---|---|---|
-| Prices | `lib/rings/lettered.ts` → `PRICING` | **placeholders** (base £145 + metal weight × rate) |
+| Prices | `lib/rings/lettered.ts` → `PRICING` | **placeholders** (base £145 + metal weight × rate). The metal is measured at size N in the configurator and scaled with the band's circumference when a size is picked in the bag (an estimate) |
+| HDRI lighting | drop an equirectangular `.hdr` (or `.jpg`/`.png`/`.webp`) into `public/hdri/` | none: the studio soft boxes light the ring |
 | Stripe | env `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`; webhook → `/api/stripe/webhook` (`checkout.session.completed`) | not set: checkout answers "Payments are not connected yet." |
 | Site origin for Stripe return URLs | env `SITE_URL` (optional) | taken from the request |
 | Shipping countries | `lib/site.ts` → `shipsTo` | `['GB']` |
@@ -74,7 +79,7 @@ components/configurator/      shared studio shell: canvas, engine bridge, intro,
 components/rings/lettered/    Lettered's panel (guided steps + full options)
 components/ui, site, bag      controls, header (logo + bag), bag drawer
 lib/rings/                    registry + one definition per ring type: options, zod schema, describe, price, volume bounds
-lib/studio.ts                 studio surfaces shared by every ring
+lib/studio.ts                 studio surfaces, lenses, poses and lighting (HDRIs from public/hdri/) shared by every ring
 engines/lettered/             the Lettered engine (headless; see engines/lettered/HANDOFF.md)
 ```
 

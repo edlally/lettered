@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { RingDefinition } from './types';
+import { LIGHT_DEFAULTS } from '../studio';
 
 /* Option catalogues. The ids must match the engine's (engines/lettered/engine.js: FONTS, METALS, FINISH);
    checkCatalog below reports drift in the browser console. */
@@ -37,14 +38,33 @@ export const SUGGESTIONS = [
 ] as const;
 
 export const TEXT_MAX = 24;
-export const cleanText = (v: string) => v.toUpperCase().replace(/[^A-Z0-9 &+\-#'/@$]/g, '').slice(0, TEXT_MAX);
-/** Inner diameter (mm) for a US size — the engine's formula. */
-export const ringDiameter = (us: number) => 11.63 + 0.8128 * us;
+export const cleanText = (v: string) => v.toUpperCase().replace(/[^A-Z0-9 &+\-#/@$]/g, '').slice(0, TEXT_MAX);
+
+/* ── Ring sizes ── UK (BS 6820) letters are the main scale: A = 0, B = 1, … in half sizes; the inside circumference is
+   37.5 mm + 1.25 mm a size (the engine uses the same formula). EU sizes are the circumference in mm; US sizes are shown
+   alongside, to the nearest quarter. The preview is drawn at UK N until the customer picks a size in the bag. */
+export const PREVIEW_UK = 13;
+export const ukCircumference = (uk: number) => 37.5 + 1.25 * uk;
+export const ringDiameter = (uk: number) => ukCircumference(uk) / Math.PI;
+export const ukLabel = (uk: number) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[Math.floor(uk)] + (uk % 1 >= 0.5 ? '½' : '');
+export const euSize = (uk: number) => Math.round(ukCircumference(uk));
+export const usSize = (uk: number) => Math.max(0, Math.round(((ringDiameter(uk) - 11.63) / 0.8128) * 4) / 4);
+const quarters = (v: number) => {
+  const w = Math.floor(v), f = v - w;
+  return (w || f === 0 ? String(w) : '') + (f === 0.25 ? '¼' : f === 0.5 ? '½' : f === 0.75 ? '¾' : '');
+};
+export const usLabel = (uk: number) => quarters(usSize(uk));
+/** "EU 54 · US 6¾": shown quietly beside the UK size. */
+export const sizeAlso = (uk: number) => `EU\u00a0${euSize(uk)} · US\u00a0${usLabel(uk)}`;
+/** The sizes a customer can pick (F to Z, in half sizes). */
+export const UK_SIZES: number[] = Array.from({ length: 41 }, (_, i) => 5 + i / 2);
+/** Older links and bags carried US sizes. */
+export const usToUk = (us: number) => Math.round(((((11.63 + 0.8128 * us) * Math.PI) - 37.5) / 1.25) * 2) / 2;
 
 export const RANGES = {
-  us: { min: 3, max: 14, step: 0.5 },
+  uk: { min: 5, max: 25, step: 0.5 },
   width: { min: 4, max: 12, step: 0.5 },
-  thick: { min: 1.2, max: 3.2, step: 0.1 },
+  thick: { min: 1.4, max: 3.2, step: 0.1 },
   shank: { min: 15, max: 100, step: 5 },
 } as const;
 
@@ -53,12 +73,17 @@ const ids = <T extends readonly { id: string }[]>(list: T) =>
 const stepped = ({ min, max, step }: { min: number; max: number; step: number }) =>
   z.number().min(min).max(max).refine((v) => Math.abs((v - min) / step - Math.round((v - min) / step)) < 1e-6, 'Not a valid step');
 
+/** A bar added between two letters: k is the gap (0 = between the first two letters), y its height in mm from the mid-plane. */
+export const MAX_CONNECTORS = 8; // keeps the design inside Stripe's 500-character metadata values
+const connector = z.strictObject({ k: z.number().int().min(0).max(63), y: z.number().min(-8).max(8) });
+
 export const letteredSchema = z.strictObject({
-  text: z.string().max(TEXT_MAX).regex(/^[A-Z0-9 &+\-#'/@$]*$/),
+  text: z.string().max(TEXT_MAX).regex(/^[A-Z0-9 &+\-#/@$]*$/),
   repeat: z.boolean(),
   font: z.enum(ids(FONTS)).catch('archivo'), // links and bags from before Block became the only style still open
   gap: z.enum(ids(GAPS)),
-  us: stepped(RANGES.us),
+  /** UK size; null until the customer picks one in the bag (checkout asks for it). */
+  uk: stepped(RANGES.uk).nullable(),
   width: stepped(RANGES.width),
   thick: stepped(RANGES.thick),
   shank: stepped(RANGES.shank),
@@ -66,13 +91,25 @@ export const letteredSchema = z.strictObject({
   finish: z.enum(ids(FINISHES)),
   bars: z.boolean(),
   bevel: z.boolean(),
+  conns: z.array(connector).max(MAX_CONNECTORS),
 });
 export type LetteredDesign = z.infer<typeof letteredSchema>;
 
 export const LETTERED_DEFAULTS: LetteredDesign = {
-  text: 'FOREVER', repeat: false, font: 'archivo', gap: 'low', us: 7, width: 7, thick: 1.8, shank: 45,
-  metal: 'yellow', finish: 'polished', bars: true, bevel: true,
+  text: 'FOREVER', repeat: false, font: 'archivo', gap: 'low', uk: null, width: 7, thick: 1.8, shank: 45,
+  metal: 'yellow', finish: 'polished', bars: true, bevel: true, conns: [],
 };
+
+/** Version 1 designs: US sizes, letter depth from 1.2 mm, apostrophes, no connectors. */
+function migrate(d: Record<string, unknown>, from: number): Record<string, unknown> | null {
+  if (from !== 1 || !d || typeof d !== 'object') return null;
+  const { us, ...rest } = d as Record<string, unknown> & { us?: unknown };
+  const text = typeof rest.text === 'string' ? rest.text : '';
+  if (cleanText(text) !== text) return null; // an apostrophe: the letters (and the price) would change
+  const thick = typeof rest.thick === 'number' ? Math.max(RANGES.thick.min, rest.thick) : rest.thick;
+  const uk = typeof us === 'number' ? Math.min(RANGES.uk.max, Math.max(RANGES.uk.min, usToUk(us))) : null;
+  return { ...rest, thick, uk, conns: [] };
+}
 
 /* ──────────────────────────────────────────────────────────────────────────────────────────────
    PLACEHOLDER PRICING — every number below is a stand-in. Set real prices before taking orders.
@@ -96,27 +133,36 @@ const label = <T extends readonly { id: string; label: string }[]>(list: T, id: 
 
 export const lettered: RingDefinition<LetteredDesign> = {
   id: 'lettered',
-  version: 1,
+  version: 2,
   name: 'Lettered',
   tagline: 'Rings built from the letters themselves',
   engine: 'lettered.js',
   defaults: LETTERED_DEFAULTS,
-  viewDefaults: { surface: 'studio', pose: 'lying', exposure: 1, dof: 0.45, turn: false, heat: false, load: 20, lens: 'standard', fov: 170 },
+  viewDefaults: { surface: 'studio', pose: 'lying', exposure: 1, turn: false, heat: false, load: 20, lens: 'standard', fov: 170, ...LIGHT_DEFAULTS },
   schema: letteredSchema,
-  designKeys: ['text', 'repeat', 'font', 'gap', 'us', 'width', 'thick', 'shank', 'metal', 'finish', 'bars', 'bevel'],
+  designKeys: ['text', 'repeat', 'font', 'gap', 'uk', 'width', 'thick', 'shank', 'metal', 'finish', 'bars', 'bevel', 'conns'],
+  migrate,
+  size: {
+    key: 'uk',
+    options: UK_SIZES.map((uk) => ({ value: uk, label: ukLabel(uk), also: sizeAlso(uk) })),
+    /* volume grows roughly with the mid-line circumference of the band */
+    volumeScale: (d, to) => {
+      const from = d.uk ?? PREVIEW_UK, rmid = (uk: number) => ringDiameter(uk) / 2 + d.thick / 2;
+      return rmid(to) / rmid(from);
+    },
+  },
   describe(d) {
     const word = d.text.trim();
     return {
       title: word ? `Lettered ring · “${word}”` : 'Lettered plain band',
       details: [
         label(METALS, d.metal) + (d.finish === 'polished' ? '' : `, ${label(FINISHES, d.finish).toLowerCase()}`),
-        `US\u00a0${d.us} · Ø\u00a0${ringDiameter(d.us).toFixed(1)}\u00a0mm`,
-        `${d.width}\u00a0mm letters · ${d.thick}\u00a0mm deep${d.repeat ? ' · repeated' : ''}`,
+        `${d.width}\u00a0mm letters · ${d.thick}\u00a0mm deep${d.repeat ? ' · repeated' : ''}${d.conns.length ? ` · ${d.conns.length} connector${d.conns.length > 1 ? 's' : ''}` : ''}`,
       ],
     };
   },
   volumeBounds(d) {
-    const rin = ringDiameter(d.us) / 2, rout = rin + d.thick, annulus = Math.PI * (rout * rout - rin * rin);
+    const rin = ringDiameter(d.uk ?? PREVIEW_UK) / 2, rout = rin + d.thick, annulus = Math.PI * (rout * rout - rin * rin);
     return [0.04 * annulus * d.width, 1.3 * annulus * (d.width + 0.6)];
   },
   grams(d, mm3) {

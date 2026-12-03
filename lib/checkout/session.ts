@@ -25,6 +25,7 @@ export function buildCheckoutSession(items: PricedItem[], origin: string): Strip
     mode: 'payment',
     line_items: items.map((it) => {
       const { title, details } = it.ring.describe(it.design);
+      const sz = it.ring.size, size = sz?.options.find((o) => o.value === it.design[sz.key]);
       return {
         quantity: 1,
         price_data: {
@@ -32,7 +33,7 @@ export function buildCheckoutSession(items: PricedItem[], origin: string): Strip
           unit_amount: it.unitAmount,
           product_data: {
             name: title,
-            description: details.join(' · '),
+            description: [...(size ? [`Size ${size.label} (${size.also})`] : []), ...details].join(' · '),
             metadata: { ring: `${it.ring.id}@${it.ring.version}`, design: JSON.stringify(it.design) },
           },
         },

@@ -21,19 +21,41 @@ const MOBILE_BP = 900;
 const REVEAL_MS = 1500;
 
 type Phase = 'loading' | 'reveal' | 'guide' | 'full';
-type Selection = { part: RingPart; bbox: BBox | null; nonce: number };
-const CARD_W = 292;
+type Selection = { part: RingPart; index?: number; pair?: { a: string; b: string } | null; bbox: BBox | null; nonce: number };
 const isPhone = () => window.innerWidth < MOBILE_BP;
 
-/** Where the part card goes: beside the selected part, inside the space the panel leaves free. */
-function cardPlacement(b: BBox | null): { left: number; top: number } {
-  const W = window.innerWidth, H = window.innerHeight, freeR = W - (layoutInsets().right ?? 0), m = 20;
-  if (!b) return { left: m, top: 96 };
-  let left = b.x1 + 28;
-  if (left + CARD_W > freeR - m) left = b.x0 - 28 - CARD_W;
-  left = Math.max(m, Math.min(left, freeR - m - CARD_W));
-  const top = Math.max(84, Math.min((b.y0 + b.y1) / 2 - 150, H - m - 340));
-  return { left, top };
+/* ── The part card keeps clear of the ring ──
+   While a card is open the ring makes room for it: the engine's left inset glides out by the card's width, so the ring
+   slides over (keeping its size) and the card sits at the left. Every frame the engine also reports where the ring
+   and the selected part are on screen; the card tries the four sides of the ring and the corners of the free area and
+   takes the spot that covers the least of the ring, staying near the part, changing side only when that is clearly
+   better, and glides there. Zoomed right in, when the ring fills the view, it waits in a corner. */
+type Spot = { left: number; top: number; side: string };
+const CARD_TOP = 84, CARD_BOTTOM = 84, CARD_M = 20, CARD_GAP = 22, CARD_ROOM = 292 + CARD_M + 12;
+function cardSpot(ring: BBox | null, part: BBox | null, w: number, h: number, prev: string | null): Spot {
+  const W = window.innerWidth, H = window.innerHeight, freeR = W - (layoutInsets().right ?? 0);
+  const minX = CARD_M, maxX = Math.max(minX, freeR - CARD_M - w), minY = CARD_TOP, maxY = Math.max(minY, H - CARD_BOTTOM - h);
+  const cx = (x: number) => Math.max(minX, Math.min(maxX, x)), cy = (y: number) => Math.max(minY, Math.min(maxY, y));
+  if (!ring) return { left: minX, top: cy(96), side: 'none' };
+  const focus = part ?? ring, fx = (focus.x0 + focus.x1) / 2, fy = (focus.y0 + focus.y1) / 2;
+  const opts: Spot[] = [
+    { side: 'right', left: cx(ring.x1 + CARD_GAP), top: cy(fy - h / 2) },
+    { side: 'left', left: cx(ring.x0 - CARD_GAP - w), top: cy(fy - h / 2) },
+    { side: 'above', left: cx(fx - w / 2), top: cy(ring.y0 - CARD_GAP - h) },
+    { side: 'below', left: cx(fx - w / 2), top: cy(ring.y1 + CARD_GAP) },
+    { side: 'tl', left: minX, top: minY }, { side: 'bl', left: minX, top: maxY },
+    { side: 'tr', left: maxX, top: minY }, { side: 'br', left: maxX, top: maxY },
+  ];
+  const pad = 10, r = { x0: ring.x0 - pad, y0: ring.y0 - pad, x1: ring.x1 + pad, y1: ring.y1 + pad };
+  let best: Spot = opts[0], bestScore = Infinity;
+  for (const o of opts) {
+    const ox = Math.max(0, Math.min(o.left + w, r.x1) - Math.max(o.left, r.x0)), oy = Math.max(0, Math.min(o.top + h, r.y1) - Math.max(o.top, r.y0));
+    const covered = (ox * oy) / (w * h), dist = Math.hypot(o.left + w / 2 - fx, o.top + h / 2 - fy);
+    const corner = o.side.length === 2 ? (covered > 0.6 ? -60 : 25) : 0;
+    const score = covered * 1000 + dist * 0.08 + corner + (prev && o.side !== prev ? 30 : 0);
+    if (score < bestScore) { bestScore = score; best = o; }
+  }
+  return best;
 }
 
 /** Screen space the UI covers; the engine frames the ring in what is left. */
@@ -81,9 +103,16 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   const [toast, setToast] = useState<string | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [tool, setToolState] = useState<'connector' | null>(null);
   const [editing, setEditing] = useState(false);
   const [focus, setFocus] = useState<{ section: string; nonce: number } | null>(null);
   const hintText = def.editableText ? 'Click the letters to type · Drag to rotate' : 'Click the ring to edit · Drag to rotate';
+  /* extra left inset while the part card is open (CSS px, glides) */
+  const roomRef = useRef(0);
+  const insetsNow = useCallback((): Insets => {
+    const b = layoutInsets();
+    return roomRef.current > 0 ? { ...b, left: (b.left ?? 0) + Math.round(roomRef.current) } : b;
+  }, []);
   const paramsRef = useRef(params);
   useEffect(() => {
     paramsRef.current = params;
@@ -124,7 +153,8 @@ export function Configurator({ ringId }: { ringId: RingId }) {
           const drift = def.checkCatalog(apiRef.current.catalog());
           if (drift.length) console.warn(`[${def.id}] options the engine does not know: ${drift.join(', ')}`);
         }
-        setParams((p) => Object.fromEntries(Object.keys(p).map((k) => [k, k in state ? state[k] : p[k]])));
+        // a null product value means "not chosen yet" (the ring size): the engine draws a preview value but the design keeps null
+        setParams((p) => Object.fromEntries(Object.keys(p).map((k) => [k, k in state && p[k] !== null ? state[k] : p[k]])));
         setPhase('reveal');
         window.setTimeout(reveal, 900);
         break;
@@ -152,12 +182,12 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       case 'stl': setStl(data as StlEvent); break;
       case 'params': setParams((p) => ({ ...p, ...(data as Record<string, unknown>) })); break;
       case 'select': {
-        const s = data as { part: RingPart | null; bbox?: BBox | null; caret?: number | null };
+        const s = data as { part: RingPart | null; index?: number; bbox?: BBox | null; caret?: number | null; a?: string; b?: string };
         if (!s.part) {
           closeSelection(false);
           break;
         }
-        setSelection({ part: s.part, bbox: s.bbox ?? null, nonce: Date.now() });
+        setSelection({ part: s.part, index: s.index, pair: s.a != null && s.b != null ? { a: s.a, b: s.b } : null, bbox: s.bbox ?? null, nonce: Date.now() });
         if (isPhone()) setFocus({ section: PART_SECTION[s.part] ?? s.part, nonce: Date.now() });
         if (s.part === 'letters' && def.editableText) beginEditing(s.caret ?? null);
         else editRef.current?.blur();
@@ -165,6 +195,12 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         break;
       }
       case 'interact': setHint(false); break;
+      case 'tool': {
+        const t = data as { tool: 'connector' | null; full?: boolean };
+        setToolState(t.tool);
+        if (t.full) say('That’s as many connectors as one ring can take.');
+        break;
+      }
       case 'error': {
         const e = data as { message: string; recoverable?: boolean };
         if (e.recoverable) say(e.message);
@@ -190,10 +226,13 @@ export function Configurator({ ringId }: { ringId: RingId }) {
 
   /* keep the ring framed beside the panel */
   useEffect(() => {
-    const onResize = () => apiRef.current?.setInsets(layoutInsets());
+    const onResize = () => {
+      apiRef.current?.setInsets(layoutInsets());
+      apiRef.current?.setInsets(insetsNow(), { shiftOnly: true });
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [apiRef]);
+  }, [apiRef, insetsNow]);
 
   /* intro: ring alone first, then the options */
   useEffect(() => {
@@ -252,12 +291,33 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     setSelection(null);
     setEditing(false);
   }, [apiRef]);
+  /* the connector tool: hover the ring to see where a bar would go, click to place it */
+  const setTool = useCallback((t: 'connector' | null) => {
+    if (t) {
+      editRef.current?.blur();
+      setEditing(false);
+    }
+    apiRef.current?.setTool(t);
+    setToolState(t);
+  }, [apiRef]);
   useEffect(() => {
-    if (!selection) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && document.activeElement !== editRef.current) closeSelection(); };
+    if (!selection && !tool) return;
+    const onKey = (e: KeyboardEvent) => {
+      const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLSelectElement;
+      if (e.key === 'Escape' && tool) setTool(null);
+      else if (e.key === 'Escape' && document.activeElement !== editRef.current) closeSelection();
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && selection?.part === 'conn' && selection.index != null) {
+        e.preventDefault();
+        const list = (paramsRef.current.conns as { k: number; y: number }[] | undefined) ?? [];
+        const conns = list.filter((_, j) => j !== selection.index);
+        closeSelection();
+        setParams((p) => ({ ...p, conns }));
+        apiRef.current?.set({ conns });
+      }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection, closeSelection]);
+  }, [selection, tool, closeSelection, setTool, apiRef]);
 
   /* overlay colours follow the studio surface: very dark grey on light floors, soft light grey on Onyx */
   const tone = SURFACES.find((s) => s.id === params.surface)?.tone ?? 'light';
@@ -288,10 +348,71 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     document.documentElement.style.setProperty('--stage-bg', meta.bg);
   }, [surface]);
 
+  const selectionRef = useRef(selection);
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
   const update = useCallback((patch: Record<string, unknown>) => {
+    // removing a connector renumbers the rest: let go of a selected one first
+    const before = paramsRef.current.conns as unknown[] | undefined;
+    if (Array.isArray(patch.conns) && before && patch.conns.length < before.length && selectionRef.current?.part === 'conn') closeSelection();
     setParams((p) => ({ ...p, ...patch }));
     apiRef.current?.set(patch);
-  }, [apiRef]);
+  }, [apiRef, closeSelection]);
+
+  /* part card: shown on desktop once the full panel is up; it fades out instead of vanishing */
+  const cardWanted = full && !!selection && !isPhone();
+  const [card, setCard] = useState<{ sel: Selection; leaving: boolean } | null>(null);
+  useEffect(() => {
+    if (cardWanted && selection) {
+      setCard({ sel: selection, leaving: false });
+      return;
+    }
+    setCard((c) => (c ? { ...c, leaving: true } : c));
+    const t = setTimeout(() => setCard((c) => (c?.leaving ? null : c)), 240);
+    return () => clearTimeout(t);
+  }, [cardWanted, selection]);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const cardWantRef = useRef(false);
+  useEffect(() => {
+    cardWantRef.current = cardWanted;
+  }, [cardWanted]);
+  useEffect(() => {
+    let raf = 0, last = performance.now(), side: string | null = null;
+    let at: { x: number; y: number } | null = null;
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const api = apiRef.current;
+      if (!api) return;
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      // the ring makes room for the card (and takes it back when the card closes)
+      const room = cardWantRef.current && !isPhone() ? CARD_ROOM : 0;
+      if (roomRef.current !== room) {
+        roomRef.current += (room - roomRef.current) * (1 - Math.exp(-dt * 7));
+        if (Math.abs(room - roomRef.current) < 0.5) roomRef.current = room;
+        api.setInsets(insetsNow(), { shiftOnly: true });
+      }
+      const el = cardRef.current;
+      if (!el) {
+        at = null;
+        side = null;
+        return;
+      }
+      const L = api.layout();
+      const spot = cardSpot(L.ring, L.part, el.offsetWidth, el.offsetHeight, side);
+      side = spot.side;
+      if (!at) at = { x: spot.left, y: spot.top };
+      else {
+        const k = 1 - Math.exp(-dt * 7);
+        at.x += (spot.left - at.x) * k;
+        at.y += (spot.top - at.y) * k;
+      }
+      el.style.transform = `translate3d(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px, 0)`;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [apiRef, insetsNow]);
 
   const designResult = useMemo(() => designOf(def, params), [def, params]);
   const design = designResult.success ? (designResult.data as Record<string, unknown>) : null;
@@ -364,6 +485,8 @@ export function Configurator({ ringId }: { ringId: RingId }) {
             onAddToBag={onAddToBag}
             stl={stl}
             focus={focus}
+            tool={tool}
+            setTool={setTool}
             actions={actions}
           />
         )}
@@ -393,9 +516,12 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         />
       )}
 
-      {full && selection && !isPhone() && (
-        <div key={selection.nonce} className="part-card" style={cardPlacement(selection.bbox)} role="dialog" aria-label="Edit this part of the ring">
-          <PartCard part={selection.part} params={params} update={update} ring={ring} structure={structure} editing={editing} onClose={() => closeSelection()} />
+      {card && (
+        <div ref={cardRef} className={`part-card-pos${card.leaving ? ' is-leaving' : ''}`}>
+          <div key={card.sel.nonce} className="part-card" role="dialog" aria-label="Edit this part of the ring">
+            <PartCard part={card.sel.part} index={card.sel.index} pair={card.sel.pair} params={params} update={update} ring={ring} structure={structure}
+              editing={editing} onClose={() => closeSelection()} tool={tool} setTool={setTool} />
+          </div>
         </div>
       )}
 

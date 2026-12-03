@@ -11,8 +11,10 @@ export function decodeDesign(token: string): { ringId: string; design: Record<st
     const json = atob(token.replace(/-/g, '+').replace(/_/g, '/'));
     const { r, v, d } = JSON.parse(json);
     const ring = getRing(String(r));
-    if (!ring || v !== ring.version) return null;
-    const parsed = ring.schema.safeParse(d);
+    if (!ring) return null;
+    const design = v === ring.version ? d : ring.migrate?.(d, v);
+    if (!design) return null;
+    const parsed = ring.schema.safeParse(design);
     return parsed.success ? { ringId: ring.id, design: parsed.data } : null;
   } catch {
     return null;

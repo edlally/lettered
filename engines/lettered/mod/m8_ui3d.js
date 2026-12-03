@@ -2,7 +2,9 @@
    PART 8 — direct manipulation in 3D
    Hover / select the ring's parts (the lettering, the plain back band), a text caret drawn on the face of the letters
    while the page edits the word, and an up/down gumball on the selected part: the letter height on the lettering,
-   the width of the plain band on the band (shank, % of the letter height, shown in mm).
+   the width of the plain band on the band (shank, % of the letter height, shown in mm), the height of a connector.
+   Parts are 'letters', 'band' and 'conn:<i>' (the i-th entry of st.conns). The connector tool (setTool('connector'))
+   previews where a bar would land between two letters (two dashed lines) and places it on click.
    Drawn on the host's overlay canvas (2D, CSS pixels, above the path-traced canvas); it never touches the path tracer.
    Picking ray-marches the exact CPU twin of the ring SDF (makeSDF, m7) through the same camera + lens as the shader.
    Pointer input arrives from the interaction section of engine.js (uiHover / uiClick / uiGizmo*).
@@ -10,6 +12,7 @@
 const TAU=Math.PI*2;
 const ui={interactive:false,overlay:null,ctx:null,drawn:false,hover:null,sel:null,edit:null,editAt:0,azGoal:null,
   gizmo:null,gizmoHot:null,hoverPt:null,hoverRaf:0,sdf:null,sdfFor:null,
+  tool:null,preview:null,toolHit:false,pendingConn:null,connY:null,
   style:{line:'rgba(38,38,40,0.92)',wall:'rgba(38,38,40,0.045)',ink:'#1d1d1f',halo:'rgba(255,255,255,0.9)',accent:'#a8834c',
     label:'#1d1d1f',labelBg:'rgba(255,255,255,0.88)',font:'500 12px Inter, system-ui, sans-serif'}};
 
@@ -72,9 +75,25 @@ function caretFromU(u){
 }
 
 /* ---- parts as annular-sector boxes in ring-local space (angles a, radii r, heights y; mm) ---- */
+const partKind=p=>p&&p.startsWith('conn:')?'conn':p;
+const partIdx=p=>p&&p.startsWith('conn:')?+p.slice(5):-1;
+const partInfo=p=>p&&p.startsWith('conn:')?{part:'conn',index:+p.slice(5)}:{part:p||null};
+/* the placed copy of connector ci nearest the camera (a repeated word has one per repeat) */
+function connRect(ci){
+  const R=RING,pc=R&&R.conns&&R.conns[ci];
+  if(pc&&pc.ok&&pc.rects.length){const lc=worldToLocal(getCamera().pos),ac=Math.atan2(lc[0],lc[2]);let best=null,bd=9;
+    for(const rc of pc.rects){const a=((rc.x0+rc.x1)/2/R.W-0.5)*TAU,d=Math.abs(((a-ac+Math.PI)%TAU+TAU)%TAU-Math.PI);if(d<bd){bd=d;best=rc;}}return best;}
+  const pd=ui.pendingConn;return pd&&pd.ci===ci?pd.rect:null;
+}
 function partBox(part){
   const R=RING;if(!R)return null;const pl=R.plan,g=R.g,mm=0.35,capMM=R.cap/R.ppm,ins=R.inst||[],pad=mm/g.rmid;
   const ang=x=>(x/R.W-0.5)*TAU;
+  if(partKind(part)==='conn'){
+    const ci=partIdx(part),c=st.conns[ci],rc=connRect(ci);if(!c||!rc)return null;
+    const pc=R.conns&&R.conns[ci],moved=ui.connY&&ui.connY.ci===ci&&ui.connY.ring===R;
+    const yc=moved||!(pc&&pc.ok)?c.y:pc.y,hh=(rc.y1-rc.y0)/R.ppm/2,m=0.15,pa=m/g.rin;
+    return {a0:ang(rc.x0)-pa,a1:ang(rc.x1)+pa,full:false,y0:yc-hh-m,y1:yc+hh+m,ri:g.rin-m,ro:g.rin+barT()+m};
+  }
   const ext=()=>{let x0=1e9,x1=-1e9;for(const it of ins){const s=inkSpan(it);x0=Math.min(x0,s[0]);x1=Math.max(x1,s[1]);}return [x0,x1];};
   if(part==='letters'){
     if(pl.mode==='shank'&&ins.length){const [x0,x1]=ext();return {a0:ang(x0)-pad,a1:ang(x1)+pad,full:false,y0:-capMM/2-mm,y1:capMM/2+mm,ri:g.rin-mm,ro:g.rout+mm};}
@@ -90,6 +109,13 @@ function boxScreen(b,C){
   const N=Math.max(8,Math.ceil((b.a1-b.a0)/TAU*120));
   const arc=(r,y)=>{const o=[];for(let i=0;i<=N;i++)o.push(project(onRing(r,b.a0+(b.a1-b.a0)*i/N,y),C));return o;};
   return {N,ot:arc(b.ro,b.y1),ob:arc(b.ro,b.y0),it:arc(b.ri,b.y1),ib:arc(b.ri,b.y0)};
+}
+/* screen boxes (CSS px) of the whole ring and of the selected part, for page UI that must keep clear of the ring */
+function layout(){
+  const R=RING;if(!R)return {ring:null,part:null};const C=getCamera(),g=R.g,h=ringInfo.boundH||R.cap/R.ppm/2+0.3,ro=ringInfo.boundR||g.rout+0.3;
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for(let i=0;i<32;i++){const a=i/32*TAU;for(const y of [-h,h]){const q=project(onRing(ro,a,y),C);if(q){x0=Math.min(x0,q[0]);y0=Math.min(y0,q[1]);x1=Math.max(x1,q[0]);y1=Math.max(y1,q[1]);}}}
+  return {ring:x0<x1?{x0,y0,x1,y1}:null,part:ui.sel?bboxOf(ui.sel):null};
 }
 function bboxOf(part){
   const b=partBox(part);if(!b)return null;const s=boxScreen(b);let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
@@ -115,7 +141,12 @@ function pickAt(x,y){
     if(d<0.005){
       const u=Math.atan2(p[0],p[2])/TAU+0.5,s4=new Float64Array(4);S.planAt(u,p[1],s4);
       const mode=RING.plan.mode;
-      const part=mode==='shank'&&s4[3]<0.05&&s4[3]<s4[0]-0.02&&s4[3]<s4[2]?'band':'letters';
+      let part=mode==='shank'&&s4[3]<0.05&&s4[3]<s4[0]-0.02&&s4[3]<s4[2]?'band':'letters';
+      if(part==='letters'&&s4[2]<0.06&&s4[0]>0.02){                 /* on a bar between letters: one of the customer's connectors? */
+        const R=RING,x=u*R.W,row=R.H/2-p[1]*R.ppm;
+        (R.conns||[]).forEach((c,i)=>{if(part!=='letters')return;
+          for(const rc of c.rects)for(const o of [-R.W,0,R.W])if(x>=rc.x0+o-2&&x<=rc.x1+o+2&&row>=rc.y0-2&&row<=rc.y1+2){part='conn:'+i;return;}});
+      }
       return {part,u,local:p};
     }
     t+=Math.max(d*0.9,0.003);
@@ -124,16 +155,28 @@ function pickAt(x,y){
 }
 
 /* ---- the gumball (screen-space, anchored to the top edge of the selected part) ----
-   Parts are centred on the ring's mid-plane, so moving the top edge by d mm changes the height by 2d: the value
-   below changes at that rate, so the edge follows the pointer. */
+   Letters and band are centred on the ring's mid-plane, so their value changes by twice the edge movement (the edge
+   follows the pointer); a connector simply moves with the pointer. */
 const bandMM=()=>RING?st.shank/100*(RING.cap/RING.ppm):0;   /* exactly as the site works it out (shank% × letterHeight) */
+function putNum(key,v,step,min,max){v=Math.max(min,Math.min(max,Math.round(v/step)*step));v=+v.toFixed(3);if(v===st[key])return;set({[key]:v});emit('params',{[key]:v});}
+/* move connector ci to height y, sliding to the nearest height where it fits */
+function putConnY(ci,y){
+  const R=RING,c=st.conns[ci];if(!R||!c||!R.barD)return;
+  const ji=connJoints(R,c.k)[0],jt=ji!=null?R.joints[ji]:null;if(!jt||!jt.rows)return;
+  const d=R.barD,s0=connNearest(jt,Math.round(R.H/2-y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)return;
+  const ny=+connRowY(R,jt.rows.Y+s0+d.hbPx/2).toFixed(2);if(ny===c.y)return;
+  const list=st.conns.map((o,i)=>i===ci?{k:o.k,y:ny}:o);ui.connY={ci,ring:R};set({conns:list});emit('params',{conns:list});
+}
+const connPos=y=>Math.abs(y)<0.05?'centred':`${Math.abs(y).toFixed(1)} mm ${y>0?'up':'down'}`;
 const GIZMO={
-  letters:{key:'width',name:'Letters',perMM:()=>2,step:0.5,min:4,max:12,mm:()=>st.width},
-  band:{key:'shank',name:'Band',perMM:()=>RING?200/(RING.cap/RING.ppm):10,step:5,min:15,max:100,mm:bandMM},
+  letters:{name:'Letters',get:()=>st.width,put:v=>putNum('width',v,0.5,4,12),perMM:()=>2,step:0.5,label:()=>`${st.width.toFixed(1)} mm`},
+  band:{name:'Band',get:()=>st.shank,put:v=>putNum('shank',v,5,15,100),perMM:()=>RING?200/(RING.cap/RING.ppm):10,step:5,label:()=>`${bandMM().toFixed(1)} mm`},
+  conn:{name:'Connector',get:ci=>st.conns[ci]?st.conns[ci].y:0,put:(v,ci)=>putConnY(ci,v),perMM:()=>1,step:0.25,label:ci=>connPos(st.conns[ci]?st.conns[ci].y:0)},
 };
 function gizmoGeom(C){
   const b=ui.sel&&partBox(ui.sel);if(!b)return null;
   const lc=worldToLocal(C.pos);let ac=Math.atan2(lc[0],lc[2]);if(ui.edit)ac+=0.3;   /* beside the caret while typing */
+  if(partKind(ui.sel)==='conn')ac=0.5*(b.a0+b.a1);
   let a=ac;
   if(!b.full){const mid=0.5*(b.a0+b.a1),half=Math.max(0,0.5*(b.a1-b.a0)-0.06);let d=((ac-mid+Math.PI)%TAU+TAU)%TAU-Math.PI;d=Math.max(-half,Math.min(half,d));a=mid+d;}
   const B=onRing(b.ro-0.35,a,b.y1),A=localDirToWorld([0,1,0]);
@@ -153,41 +196,82 @@ function gizmoZone(pt){
 /* ---- pointer hooks (called from engine.js) ---- */
 function setCursor(){
   const g=ui.gizmo;
+  if(ui.tool){canvas.style.cursor=ui.preview?'copy':ui.toolHit?'not-allowed':'crosshair';return;}
   canvas.style.cursor=ui.gizmoHot?(g&&Math.abs(g.dir[1])>=Math.abs(g.dir[0])?'ns-resize':'ew-resize')
-    :ui.hover==='letters'?'text':ui.hover==='band'?'pointer':'';
+    :ui.hover==='letters'?'text':ui.hover?'pointer':'';
+}
+/* ---- the connector tool ---- */
+function setTool(t){
+  ui.tool=t==='connector'?'connector':null;ui.preview=null;ui.toolHit=false;
+  if(ui.tool){ui.edit=null;ui.sel=null;ui.hover=null;ui.gizmoHot=null;}
+  setCursor();
+}
+/* first point of the lettering band (letters or the gaps between them) along the pointer ray */
+function ringPointAt(x,y){
+  const R=RING;if(!R)return null;const g=R.g,{ro,rd}=screenRay(x,y),lo=worldToLocal(ro),ld=worldDirToLocal(rd);
+  const Rb=g.rout+0.05,hh=R.cap/R.ppm/2+0.2;
+  const a=ld[0]*ld[0]+ld[2]*ld[2],bq=lo[0]*ld[0]+lo[2]*ld[2],cq=lo[0]*lo[0]+lo[2]*lo[2]-Rb*Rb;let t0=-1e9,t1=1e9;
+  if(a>1e-9){const di=bq*bq-a*cq;if(di<0)return null;const sq=Math.sqrt(di);t0=(-bq-sq)/a;t1=(-bq+sq)/a;}else if(cq>0)return null;
+  if(Math.abs(ld[1])>1e-9){const ta=(-hh-lo[1])/ld[1],tb=(hh-lo[1])/ld[1];t0=Math.max(t0,Math.min(ta,tb));t1=Math.min(t1,Math.max(ta,tb));}
+  else if(Math.abs(lo[1])>hh)return null;
+  if(t1<0||t0>t1)return null;
+  for(let t=Math.max(t0,0);t<=t1;t+=0.03){const px=lo[0]+ld[0]*t,py=lo[1]+ld[1]*t,pz=lo[2]+ld[2]*t;
+    if(Math.hypot(px,pz)>=g.rin-0.02)return {u:Math.atan2(px,pz)/TAU+0.5,y:py};}
+  return null;
+}
+/* where a connector would land for the pointer at pt: the nearest gap, at the nearest height where one fits */
+function connCandidate(pt){
+  const R=RING;if(!R||!R.barD||!pt||R.plan.mode==='plain')return null;const h=ringPointAt(pt[0],pt[1]);if(!h)return null;
+  const x=h.u*R.W,d=R.barD,J=R.joints;let best=-1,bd=1e9;
+  for(let i=0;i<J.length;i++){const dx=Math.abs((((x-J[i].x)%R.W)+R.W*1.5)%R.W-R.W/2);if(dx<bd){bd=dx;best=i;}}
+  if(best<0||bd>0.8*R.cap||!J[best].rows)return {hit:true};
+  const jt=J[best],s0=connNearest(jt,Math.round(R.H/2-h.y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)return {hit:true};
+  const rect=connFit(jt,s0,d,R.plan.cap);
+  return {hit:true,ji:best,k:R.plan.mode==='cyc'?best%R.plan.pieces.length:best,rect,y:+connRowY(R,rect.y0+d.hbPx/2).toFixed(2),a:jt.a,b:jt.b};
+}
+function placeConn(c){
+  const list=(st.conns||[]).slice();
+  let ci=list.findIndex(o=>o.k===c.k&&Math.abs(o.y-c.y)<RING.barD.hbMM);
+  if(ci<0&&list.length>=8){setTool(null);emit('tool',{tool:null,full:true});return;}
+  if(ci<0){list.push({k:c.k,y:c.y});ci=list.length-1;ui.pendingConn={ci,rect:c.rect};set({conns:list});emit('params',{conns:list});}
+  setTool(null);emit('tool',{tool:null});
+  ui.sel='conn:'+ci;
+  emit('select',{part:'conn',index:ci,bbox:bboxOf(ui.sel),a:c.a,b:c.b});
 }
 function uiHover(pt){
   if(!ui.interactive)return;
   ui.hoverPt=pt;if(ui.hoverRaf)return;
   ui.hoverRaf=requestAnimationFrame(()=>{ui.hoverRaf=0;if(!alive)return;
-    const p=ui.hoverPt;ui.gizmoHot=gizmoZone(p);
+    const p=ui.hoverPt;
+    if(ui.tool){const c=p?connCandidate(p):null;ui.preview=c&&c.rect?c:null;ui.toolHit=!!(c&&c.hit);setCursor();return;}
+    ui.gizmoHot=gizmoZone(p);
     const h=p&&!ui.gizmoHot?pickAt(p[0],p[1]):null,part=h?h.part:null;
-    if(part!==ui.hover){ui.hover=part;emit('hover',{part});}
+    if(part!==ui.hover){ui.hover=part;emit('hover',partInfo(part));}
     setCursor();});
 }
 function uiPointerDown(pt){
   ui.azGoal=null;
-  if(!ui.interactive)return null;
+  if(!ui.interactive||ui.tool)return null;
   const z=gizmoZone(pt);
   if(!z){if(ui.hover){ui.hover=null;emit('hover',{part:null});}canvas.style.cursor='';return null;}
-  const P=GIZMO[ui.sel];if(!P)return null;
-  return {zone:z,start:pt,P,v0:st[P.key],perMM:P.perMM(),ppm:ui.gizmo.ppm,dir:ui.gizmo.dir.slice()};
-}
-function setGizmoValue(P,v){
-  v=Math.max(P.min,Math.min(P.max,Math.round(v/P.step)*P.step));v=+v.toFixed(3);if(v===st[P.key])return;
-  set({[P.key]:v});emit('params',{[P.key]:v});
+  const P=GIZMO[partKind(ui.sel)];if(!P)return null;const ci=partIdx(ui.sel);
+  return {zone:z,start:pt,P,ci,v0:P.get(ci),perMM:P.perMM(),ppm:ui.gizmo.ppm,dir:ui.gizmo.dir.slice()};
 }
 function uiGizmoDrag(pt,g){
   const along=(pt[0]-g.start[0])*g.dir[0]+(pt[1]-g.start[1])*g.dir[1];
-  g.dragging=true;setGizmoValue(g.P,g.v0+along/g.ppm*g.perMM);
+  g.dragging=true;g.P.put(g.v0+along/g.ppm*g.perMM,g.ci);
 }
-function uiGizmoUp(g,click){if(click&&!g.dragging&&g.zone!=='drag')setGizmoValue(g.P,st[g.P.key]+(g.zone==='up'?g.P.step:-g.P.step));}
+function uiGizmoUp(g,click){if(click&&!g.dragging&&g.zone!=='drag')g.P.put(g.P.get(g.ci)+(g.zone==='up'?g.P.step:-g.P.step),g.ci);}
+function connPair(part){const ci=partIdx(part),pc=ci>=0&&RING&&RING.conns?RING.conns[ci]:null;return pc?{a:pc.a,b:pc.b}:{};}
 function uiClick(pt){
   if(!ui.interactive)return;
+  if(ui.tool){const c=connCandidate(pt);if(c&&c.rect){placeConn(c);return;}
+    if(c&&c.hit)return;                                  /* on the letters, but nowhere a connector fits: keep the tool */
+    setTool(null);emit('tool',{tool:null});return;}
   const h=pickAt(pt[0],pt[1]);
   if(!h){if(ui.sel||ui.edit){ui.sel=null;ui.edit=null;emit('select',{part:null});}return;}
   ui.sel=h.part;if(h.part!=='letters')ui.edit=null;
-  emit('select',{part:h.part,bbox:bboxOf(h.part),caret:h.part==='letters'?caretFromU(h.u):null});
+  emit('select',Object.assign(partInfo(h.part),{bbox:bboxOf(h.part),caret:h.part==='letters'?caretFromU(h.u):null},connPair(h.part)));
 }
 
 /* ---- drawing ---- */
@@ -234,9 +318,9 @@ function drawGizmo(c,g,dragging){
   for(const [w,col] of [[5,ui.style.halo],[1.6,ink]]){c.strokeStyle=col;c.lineWidth=w;c.beginPath();c.moveTo(g.s0[0],g.s0[1]);c.lineTo(g.s1[0],g.s1[1]);c.stroke();}
   for(const [tip,dir] of [[up,d],[dn,[-d[0],-d[1]]]]){arrowHead(c,tip,dir,11);c.fillStyle=ink;c.strokeStyle=ui.style.halo;c.lineWidth=2;c.stroke();c.fill();}
   c.beginPath();c.arc(mid[0],mid[1],4.5,0,TAU);c.fillStyle=ui.style.halo;c.fill();c.strokeStyle=ink;c.lineWidth=1.5;c.stroke();
-  const P=GIZMO[ui.sel];
+  const P=GIZMO[partKind(ui.sel)];
   if(P){                                                              /* what it changes, always shown while selected */
-    const txt=`${P.name} ${P.mm().toFixed(1)} mm`;c.font=ui.style.font;const tw=c.measureText(txt).width;
+    const txt=`${P.name} ${P.label(partIdx(ui.sel))}`;c.font=ui.style.font;const tw=c.measureText(txt).width;
     const px=-d[1],py=d[0],side=px>0?1:-1,cx=mid[0]+px*side*(16+tw/2+8),cy=mid[1]+py*side*16;
     c.globalAlpha=hot?1:0.86;
     c.fillStyle=ui.style.labelBg;c.beginPath();c.roundRect(cx-tw/2-8,cy-11,tw+16,22,11);c.fill();
@@ -256,16 +340,28 @@ function stepCaretFollow(dt){
   if(Math.abs(d)<0.004){cam.az=ui.azGoal;ui.azGoal=null;}else cam.az+=d*(1-Math.exp(-dt*5));
   resetAccum();bump();
 }
+/* the connector tool's preview: the bar's top and bottom edges on its outer face, as two dashed lines */
+function drawConnPreview(c,pv,C){
+  const R=RING,g=R.g,ang=x=>(x/R.W-0.5)*TAU,r=g.rin+barT(),a0=ang(pv.rect.x0),a1=ang(pv.rect.x1),N=14;
+  c.strokeStyle=ui.style.line;c.lineWidth=1.3;c.setLineDash([4,3]);c.lineCap='butt';
+  for(const y of [connRowY(R,pv.rect.y1),connRowY(R,pv.rect.y0)]){
+    c.beginPath();let on=false;
+    for(let i=0;i<=N;i++){const q=project(onRing(r,a0+(a1-a0)*i/N,y),C);if(!q){on=false;continue;}on?c.lineTo(q[0],q[1]):c.moveTo(q[0],q[1]);on=true;}
+    c.stroke();}
+  c.setLineDash([]);
+}
 /* called every animation frame */
 function drawOverlay(now,dragging){
+  if(ui.pendingConn&&RING&&RING.conns&&RING.conns[ui.pendingConn.ci]&&RING.conns[ui.pendingConn.ci].ok)ui.pendingConn=null;
   const o=ui.overlay;if(!o)return;const c=ui.ctx;
   if(ui.sel&&RING&&!partBox(ui.sel)){ui.sel=null;ui.edit=null;emit('select',{part:null});}
-  const want=ui.interactive&&RING&&(ui.hover||ui.sel)&&(fishMix===0||fishMix===1);
+  const want=ui.interactive&&RING&&(ui.hover||ui.sel||(ui.tool&&ui.preview))&&(fishMix===0||fishMix===1);
   if(!want){if(ui.drawn){c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,o.width,o.height);ui.drawn=false;}ui.gizmo=null;return;}
   const W=canvas.clientWidth,H=canvas.clientHeight,dpr=Math.min(2,window.devicePixelRatio||1);
   if(o.width!==Math.round(W*dpr)||o.height!==Math.round(H*dpr)){o.width=Math.round(W*dpr);o.height=Math.round(H*dpr);}
   c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,o.width,o.height);c.setTransform(dpr,0,0,dpr,0,0);
   const C=getCamera();
+  if(ui.tool){ui.gizmo=null;if(ui.preview)drawConnPreview(c,ui.preview,C);ui.drawn=true;return;}
   if(ui.hover&&ui.hover!==ui.sel){const b=partBox(ui.hover);if(b)drawBox(c,b,C,false);}
   if(ui.sel){const b=partBox(ui.sel);if(b)drawBox(c,b,C,true);}
   followCaret(C);drawCaret(c,C,now);

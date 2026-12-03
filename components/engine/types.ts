@@ -1,6 +1,6 @@
 /** Contract between the site and a headless ring engine (see engines/<id>/HANDOFF.md §10). */
 export interface Insets { top?: number; right?: number; bottom?: number; left?: number }
-export type RingPart = 'letters' | 'band';
+export type RingPart = 'letters' | 'band' | 'conn';
 export interface BBox { x0: number; y0: number; x1: number; y1: number }
 
 export interface RingInfo {
@@ -8,6 +8,10 @@ export interface RingInfo {
   letterScale: number; repeats: number; widthScale: number; shank: number | null;
   /** width of the plain back band (mm), when there is one */
   bandWidth?: number | null;
+  /** connectors as placed: k = gap, y = height (mm) where it actually sits, ok = it fits there; a/b = the letters it joins */
+  conns?: { k: number; y: number; ok: boolean; a: string; b: string }[];
+  /** gaps between letters that could take a connector */
+  connSpots?: number;
 }
 export interface StructureInfo { mode: string; joints: number; weak: number; bars: number }
 export type AnalysisInfo =
@@ -32,7 +36,11 @@ export interface EngineEvents {
   stl: StlEvent;
   interact: { kind: 'pointer' | 'zoom' };
   hover: { part: RingPart | null };
-  select: { part: RingPart | null; bbox?: BBox | null; caret?: number | null };
+  select: { part: RingPart | null; index?: number; bbox?: BBox | null; caret?: number | null; a?: string; b?: string };
+  /** the environment image (HDRI) loading state */
+  hdri: { state: 'none' | 'loading' | 'ready' | 'error'; url?: string; width?: number; height?: number; message?: string };
+  /** the placing tool turned on or off (full: no room for another connector) */
+  tool: { tool: 'connector' | null; full?: boolean };
   /** a parameter the engine changed itself (e.g. band width from the gumball) */
   params: Record<string, unknown>;
   error: { message: string; recoverable?: boolean };
@@ -45,11 +53,17 @@ export interface RingEngineApi {
   version: number;
   set(patch: Record<string, unknown>): Record<string, unknown>;
   get(): Record<string, unknown>;
-  setInsets(insets: Insets): void;
+  /** shiftOnly: slide the ring over without framing it again (e.g. for a card opening beside it) */
+  setInsets(insets: Insets, opts?: { shiftOnly?: boolean }): void;
   /** hover / click parts in 3D, gumball, caret (overlay canvas required) */
   setInteractive(on: boolean): void;
   setEditing(o: { active: boolean; caret?: number }): void;
-  select(part: RingPart | null): BBox | null;
+  /** select a part; for 'conn', index is the connector's position in the conns list */
+  select(part: RingPart | null, index?: number): BBox | null;
+  /** 'connector': hover shows where a bar would go (dashed lines), a click places it */
+  setTool(tool: 'connector' | null): void;
+  /** screen boxes (CSS px) of the whole ring and of the selected part */
+  layout(): { ring: BBox | null; part: BBox | null };
   setOverlayStyle(s: Partial<{ line: string; wall: string; ink: string; halo: string; accent: string; label: string; labelBg: string; font: string }>): void;
   resetView(): void;
   snapshot(o?: { size?: number; type?: string; quality?: number; crop?: number }): Promise<Blob | null>;

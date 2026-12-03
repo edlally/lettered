@@ -42,6 +42,7 @@ export async function POST(req: Request) {
     }
     const parsed = ring.schema.safeParse(item.design);
     if (!parsed.success) return fail(400, 'invalid_design', 'One of these designs is not valid.');
+    if (ring.size && parsed.data[ring.size.key] == null) return fail(400, 'needs_size', 'Choose a size for each ring first.');
     const [lo, hi] = ring.volumeBounds(parsed.data);
     if (item.volumeMm3 < lo || item.volumeMm3 > hi) return fail(400, 'implausible_volume', 'One of these designs could not be priced.');
     priced.push({ ring, design: parsed.data, volumeMm3: item.volumeMm3, unitAmount: ring.price(parsed.data, item.volumeMm3) });

@@ -5,7 +5,7 @@ The website build (scripts/build-engine.mjs in the site root) assembles engine.j
 import os, hashlib
 ROOT = os.path.dirname(os.path.abspath(__file__))
 rd = lambda *p: open(os.path.join(ROOT, *p), encoding='utf-8').read()
-MODULES = ['m1_util', 'm7_struct', 'm8_ui3d']   # ORDER MATTERS (later modules use earlier ones)
+MODULES = ['m1_util', 'm7_struct', 'm8_ui3d', 'm9_hdri']   # ORDER MATTERS (later modules use earlier ones)
 FONTS = ['archivo']
 
 def engine():

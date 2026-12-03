@@ -6,39 +6,63 @@ import { PartCardFrame } from '@/components/ui/PartCard';
 import { Chips, Section, Segmented, Slider, Swatches, Toggle } from '@/components/ui/controls';
 import { Guide, type GuideStep } from '@/components/ui/Guide';
 import { formatPrice } from '@/lib/money';
-import type { AnalysisInfo, RingInfo } from '@/components/engine/types';
-import { cleanText, FINISHES, FONTS, GAPS, METALS, RANGES, ringDiameter, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
-import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
+import type { RingInfo } from '@/components/engine/types';
+import { cleanText, FINISHES, FONTS, GAPS, MAX_CONNECTORS, METALS, RANGES, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
+import { FOV_RANGE, HDRI_OPTIONS, type LENSES, LIGHTS, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
+type Conn = { k: number; y: number };
 /** Everything the Lettered engine takes: the product (see LetteredDesign) plus the studio view. */
 type LetteredParams = {
-  text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; us: number; width: number; thick: number; shank: number;
-  metal: Id<typeof METALS>; finish: Id<typeof FINISHES>; bars: boolean; bevel: boolean;
-  surface: SurfaceId; pose: Id<typeof POSES>; exposure: number; dof: number; turn: boolean; heat: boolean; load: number;
-  lens: Id<typeof LENSES>; fov: number;
+  text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; uk: number | null; width: number; thick: number; shank: number;
+  metal: Id<typeof METALS>; finish: Id<typeof FINISHES>; bars: boolean; bevel: boolean; conns: Conn[];
+  surface: SurfaceId; pose: Id<typeof POSES>; exposure: number; turn: boolean; heat: boolean; load: number;
+  lens: Id<typeof LENSES>; fov: number; light: Id<typeof LIGHTS>; hdri: string; hdriRot: number;
 };
 
-const sizeLabel = (us: number) => `US ${us} · Ø ${ringDiameter(us).toFixed(1)} mm`;
 const mm = (x: number) => `${x.toFixed(1)} mm`;
 /** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
 const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
-type TabId = 'design' | 'material' | 'strength' | 'studio';
+const pairText = (a?: string, b?: string) => (a && b ? `${a.trim() || '·'}\u2013${b.trim() || '·'}` : 'Connector');
+type TabId = 'design' | 'strength' | 'studio';
 const TABS: { id: TabId; label: string }[] = [
-  { id: 'design', label: 'Design' }, { id: 'material', label: 'Metal & size' },
-  { id: 'strength', label: 'Strength' }, { id: 'studio', label: 'Studio' },
+  { id: 'design', label: 'Design' }, { id: 'strength', label: 'Strength' }, { id: 'studio', label: 'Studio' },
 ];
 const SEC_TAB: Record<string, TabId> = {
-  word: 'design', metal: 'material', size: 'material', stress: 'strength', supports: 'strength', proportions: 'strength',
+  word: 'design', metal: 'design', stress: 'strength', supports: 'strength', proportions: 'strength',
   studio: 'studio', share: 'studio',
 };
-type Done = Extract<AnalysisInfo, { state: 'done' }>;
-const BADGE: Record<Done['verdict'], string> = { good: 'Strong', marginal: 'Light wear', weak: 'Too weak', broken: 'Not connected' };
 const STL_QUALITY = [
   { id: '0.12', label: 'Draft' },
   { id: '0.08', label: 'Standard' },
   { id: '0.055', label: 'Fine' },
 ] as const;
+
+/** Why a connector can't be added right now (or null if it can). */
+function connBlock(v: LetteredParams, r: RingInfo | null): string | null {
+  if (v.conns.length >= MAX_CONNECTORS) return `Up to ${MAX_CONNECTORS} connectors.`;
+  if (r && !r.connSpots) return 'No gap between letters has room for a bar.';
+  return null;
+}
+
+/** Placing a connector: the button, or what to do while the tool is on. */
+function ConnectorTool({ v, ring, tool, setTool }: { v: LetteredParams; ring: RingInfo | null; tool: string | null; setTool: (t: 'connector' | null) => void }) {
+  const block = connBlock(v, ring);
+  if (tool === 'connector') {
+    return (
+      <div className="tool-on" role="status">
+        <p>Click between two letters on the ring. Dashed lines show where the bar will go.</p>
+        <button type="button" className="btn sm" onClick={() => setTool(null)}>Cancel</button>
+      </div>
+    );
+  }
+  return (
+    <>
+      <button type="button" className="btn sm block" disabled={!!block} onClick={() => setTool('connector')}>Add connector</button>
+      {block && <p className="card-hint">{block}</p>}
+    </>
+  );
+}
 
 export function LetteredPanel(p: PanelProps) {
   const v = p.params as LetteredParams;
@@ -58,26 +82,26 @@ export function LetteredPanel(p: PanelProps) {
         onKeyDown={(e) => { if (e.key === 'Enter' && onEnter) onEnter(); }}
       />
       <div className="word-meta">
-        <span>Letters, numbers and &amp; + - # &apos; / @ $</span>
+        <span>Letters, numbers and &amp; + - # / @ $</span>
         <span>{v.text.length}/{TEXT_MAX}</span>
       </div>
     </div>
   );
-  const metals = <Swatches label="Metal" options={METALS} value={v.metal} onChange={(m) => p.update({ metal: m })} />;
-  const size = <Slider label="Ring size" {...RANGES.us} value={v.us} onChange={(us) => p.update({ us })} display={sizeLabel(v.us)} />;
+  const metals = (
+    <>
+      <Swatches label="Metal" options={METALS} value={v.metal} onChange={(m) => p.update({ metal: m })} />
+      <div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div>
+    </>
+  );
 
   if (p.phase === 'guide') {
-    const next = () => p.setStep(Math.min(3, p.step + 1));
+    const next = () => p.setStep(Math.min(2, p.step + 1));
     const steps: GuideStep[] = [
       {
         key: 'word', title: 'Your word', hint: 'A name, a date or initials. Type here, or click the letters on the ring.',
         body: (<>{word(next)}<Chips items={SUGGESTIONS} onPick={(s) => p.update({ text: s.text, repeat: !!s.repeat })} /></>),
       },
-      {
-        key: 'metal', title: 'Metal', hint: metal ? metal.label : 'Choose your metal.',
-        body: (<>{metals}<div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div></>),
-      },
-      { key: 'size', title: 'Size', hint: 'US ring size, with the inner diameter.', body: size },
+      { key: 'metal', title: 'Metal', hint: metal ? metal.label : 'Choose your metal.', body: metals },
       {
         key: 'review', title: 'Your ring', hint: 'Made to order, cast and finished by hand.',
         body: (
@@ -85,14 +109,14 @@ export function LetteredPanel(p: PanelProps) {
             <dl>
               <div><dt>Word</dt><dd>{v.text.trim() || 'Plain band'}</dd></div>
               <div><dt>Metal</dt><dd>{metal?.label}{v.finish !== 'polished' ? `, ${v.finish}` : ''}</dd></div>
-              <div><dt>Size</dt><dd>{sizeLabel(v.us)}</dd></div>
             </dl>
-            {p.ring && !p.ring.ok && <p className="warn">Some letters don’t touch, so this ring would come apart. Set <b>Between words</b> to Touch when you explore the options.</p>}
+            {p.ring && !p.ring.ok && <p className="warn">Some letters don’t touch, so this ring would come apart. Set <b>Between words</b> to Touch, or add a connector, when you explore the options.</p>}
             <div className="buy">
               <div className={`price${p.pricePending ? ' is-pending' : ''}`}>{p.price != null ? formatPrice(p.price) : '—'}
                 <small>{p.grams != null ? `≈ ${p.grams.toFixed(1)} g` : 'Calculating'}</small></div>
               <button type="button" className="btn primary" disabled={!p.canBuy || p.adding} onClick={p.onAddToBag}>{p.adding ? 'Adding…' : 'Add to bag'}</button>
             </div>
+            <p className="fine">You’ll choose your ring size in the bag.</p>
           </div>
         ),
       },
@@ -100,14 +124,13 @@ export function LetteredPanel(p: PanelProps) {
     return <Guide steps={steps} step={p.step} onStep={p.setStep} onFinish={p.finishGuide} onSkip={p.finishGuide} finishLabel="Explore every option" />;
   }
 
-  return <FullPanel {...p} v={v} word={word()} metals={metals} size={size} metalLabel={metal?.label ?? ''} />;
+  return <FullPanel {...p} v={v} word={word()} metals={metals} metalLabel={metal?.label ?? ''} />;
 }
 
-function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals: ReactNode; size: ReactNode; metalLabel: string }) {
+function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals: ReactNode; metalLabel: string }) {
   const { v } = p;
   const [stlQ, setStlQ] = useState<(typeof STL_QUALITY)[number]['id']>('0.08');
   const r = p.ring;
-  const a = p.analysis && p.analysis.state === 'done' ? p.analysis : null;
   const s = p.structure;
   const shankApplies = !v.repeat && r?.mode === 'shank';
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -130,10 +153,6 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
     return () => { if (autoHeat.current) { autoHeat.current = false; update({ heat: false }); } };
   }, [tab, update]);
   const setHeat = (heat: boolean) => { autoHeat.current = false; update({ heat }); };
-  /* keep the last verdict on screen (dimmed) while the next one is worked out, instead of flashing "Analysing…" */
-  const [shown, setShown] = useState<Done | null>(a);
-  if (a && a !== shown) setShown(a);
-  const pending = !a;
   useEffect(() => {
     if (!p.focus) return;
     const el = bodyRef.current?.querySelector<HTMLElement>(`[data-sec="${p.focus.section}"]`);
@@ -148,14 +167,6 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
     : v.bars ? (s.bars ? `${s.bars} thin joint${s.bars > 1 ? 's' : ''} reinforced from inside` : 'Every joint is already solid')
     : s.weak ? `${s.weak} thin joint${s.weak > 1 ? 's' : ''} found` : 'Every joint is already solid';
 
-  const sh = shown;
-  const verdict = !sh ? 'Working it out…'
-    : sh.verdict === 'broken' ? 'The letters are not all connected, so it would come apart.'
-    : sh.verdict === 'good' ? `Comfortably strong under a ${sh.load} N squeeze.`
-    : sh.verdict === 'marginal' ? `Close to its limit at ${sh.load} N — fine for light wear.`
-    : `Would bend at ${sh.load} N. Deeper or taller letters, or a wider band, help.`;
-  const where = sh?.worst && !sh.broken ? ` Most stressed between ${sh.worst.a} and ${sh.worst.b.trim() || 'the space'}.` : '';
-
   let stlText: ReactNode = 'Watertight, 1:1, millimetres.';
   if (p.stl?.phase === 'progress') stlText = `Building the solid… ${Math.round(p.stl.progress * 100)}%`;
   else if (p.stl?.phase === 'error') stlText = `Export failed: ${p.stl.message}`;
@@ -165,6 +176,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
       : `${d.how === 'saved' ? 'Saved' : 'Downloaded'} ${d.name ?? p.stl.stats.file}${d.how === 'saved' ? ' (unzip for the .stl)' : ''} · ${p.stl.stats.grams.toFixed(1)} g`;
   }
   const stlBusy = p.stl?.phase === 'progress';
+  const removeConn = (i: number) => update({ conns: v.conns.filter((_, j) => j !== i) });
 
   let i = 0;
   return (
@@ -192,25 +204,36 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
           {r && r.letterScale < 99 && <p className="note">Letters scaled to {r.letterScale}% to fit.</p>}
         </Section>)}
 
-        {tab === 'material' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>
-          {p.metals}
-          <div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div>
-        </Section>)}
+        {tab === 'design' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>{p.metals}</Section>)}
 
-        {tab === 'material' && (<Section id="size" title="Size" index={i++}>{p.size}</Section>)}
-
-        {tab === 'strength' && (<Section id="stress" title="Strength" index={i++}
-          aside={sh ? <span className={`badge verdict-${sh.verdict}${pending ? ' is-pending' : ''}`}>{BADGE[sh.verdict]}</span> : null}>
-          <p className={`verdict-line verdict-${sh?.verdict ?? 'busy'}${pending ? ' is-pending' : ''}`} role="status">{verdict}{where}</p>
+        {tab === 'strength' && (<Section id="stress" title="Strength" index={i++}>
           <Toggle label="Show stress on the ring" hint="Warm colours bend first" checked={v.heat} onChange={setHeat} />
           {v.heat && (<div className="legend" aria-hidden><i /><div><span>Low</span><span>Yield</span></div></div>)}
-          <Slider label="Squeeze test" min={5} max={80} step={5} value={v.load} onChange={(load) => p.update({ load })} display={`${v.load} N`} />
+          <Slider label="Force" min={5} max={80} step={5} value={v.load} onChange={(load) => p.update({ load })} display={`${v.load} N`} />
           <p className="fine left">Indicative only, not an engineering guarantee.</p>
         </Section>)}
 
         {tab === 'strength' && (<Section id="supports" title="Supports" index={i++}>
           <Toggle label="Reinforce thin joints" hint={barsHint} checked={v.bars} onChange={(bars) => p.update({ bars })} />
           <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
+          <div className="conn-block">
+            <div className="row-label"><span>Connectors</span><small>{v.conns.length ? `${v.conns.length} added` : 'Bars between two letters'}</small></div>
+            {v.conns.length > 0 && (
+              <ul className="conn-list">
+                {v.conns.map((c, j) => {
+                  const placed = r?.conns?.[j];
+                  return (
+                    <li key={`${c.k}:${j}`} className={placed && !placed.ok ? 'is-off' : ''}>
+                      <span>{pairText(placed?.a, placed?.b)}</span>
+                      <small>{placed ? (placed.ok ? `${placed.y >= 0 ? '+' : ''}${placed.y.toFixed(1)} mm` : 'no room here now') : ''}</small>
+                      <button type="button" className="icon-x" aria-label={`Remove connector ${pairText(placed?.a, placed?.b)}`} onClick={() => removeConn(j)}>×</button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <ConnectorTool v={v} ring={r} tool={p.tool} setTool={p.setTool} />
+          </div>
         </Section>)}
 
         {tab === 'strength' && (<Section id="proportions" title="Proportions" index={i++}>
@@ -232,8 +255,24 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
             <span>Pose</span>
             <Segmented label="Pose" options={POSES} value={v.pose} onChange={(pose) => p.update({ pose })} />
           </div>
+          {HDRI_OPTIONS.length > 0 && (
+            <div className="row-label">
+              <span>Lighting</span>
+              <Segmented label="Lighting" options={LIGHTS} value={v.light} onChange={(light) => p.update({ light })} />
+            </div>
+          )}
+          {v.light === 'hdri' && HDRI_OPTIONS.length > 1 && (
+            <div className="row-label">
+              <span>Environment</span>
+              <select className="mini-select" value={v.hdri} onChange={(e) => p.update({ hdri: e.target.value })} aria-label="Environment image">
+                {HDRI_OPTIONS.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
+              </select>
+            </div>
+          )}
+          {v.light === 'hdri' && HDRI_OPTIONS.length > 0 && (
+            <Slider label="Light direction" min={0} max={359} step={1} value={v.hdriRot} onChange={(hdriRot) => p.update({ hdriRot })} display={`${v.hdriRot}°`} />
+          )}
           <Slider label="Light" min={0.4} max={2.2} step={0.05} value={v.exposure} onChange={(exposure) => p.update({ exposure })} display={`${v.exposure.toFixed(2)}×`} />
-          <Slider label="Focus blur" min={0} max={1.5} step={0.05} value={v.dof} onChange={(dof) => p.update({ dof })} display={v.dof === 0 ? 'Off' : v.dof.toFixed(2)} />
         </Section>)}
 
         {tab === 'studio' && (<Section id="share" title="Share & 3D file" index={i++}>
@@ -252,12 +291,12 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
 
       <div className="panel-foot">
         {r && !r.ok && (
-          <p className="warn">Some letters don’t touch, so this ring would come apart. Try <b>Touch</b> between words, or a wider band.</p>
+          <p className="warn">Some letters don’t touch, so this ring would come apart. Try <b>Touch</b> between words, a wider band, or a connector (Strength › Supports).</p>
         )}
         <div className="buy">
           <div className={`price${p.pricePending ? ' is-pending' : ''}`} aria-live="polite">
             {p.price != null ? formatPrice(p.price) : '—'}
-            <small>{p.grams != null ? `≈ ${p.grams.toFixed(1)} g · made to order` : 'Calculating'}</small>
+            <small>{p.grams != null ? `≈ ${p.grams.toFixed(1)} g · size chosen in the bag` : 'Calculating'}</small>
           </div>
           <button type="button" className="btn primary" disabled={!p.canBuy || p.adding} onClick={p.onAddToBag}>
             {p.adding ? 'Adding…' : 'Add to bag'}
@@ -268,14 +307,31 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
   );
 }
 
-/** Card beside the part of the ring the customer clicked: the lettering, or the plain back band. */
+/** Card beside the part of the ring the customer clicked: the lettering, the plain back band, or a connector. */
 export function LetteredPartCard(p: PartCardProps) {
   const v = p.params as LetteredParams;
   const shankApplies = !v.repeat && p.ring?.mode === 'shank';
+  if (p.part === 'conn') {
+    const i = p.index ?? -1, placed = p.ring?.conns?.[i], c = v.conns[i];
+    const pair = p.pair ?? (placed ? { a: placed.a, b: placed.b } : null);
+    if (!c) return null;
+    const y = placed?.ok ? placed.y : c.y;
+    return (
+      <PartCardFrame title="Connector" onClose={p.onClose}>
+        <p className="card-hint">{pair ? `Joins ${pair.a.trim() || 'the space'} and ${pair.b.trim() || 'the space'}.` : 'A bar between two letters.'} Drag the arrows on the ring to move it up or down.</p>
+        <div className="row-label gap-top"><span>Height</span><b className="num">{`${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`}</b></div>
+        {placed && !placed.ok && <p className="card-hint">No room for it here with the current letters.</p>}
+        <div className="btn-row">
+          <button type="button" className="btn sm" onClick={() => { p.update({ conns: v.conns.filter((_, j) => j !== i) }); p.onClose(); }}>Remove</button>
+          {!connBlock(v, p.ring) && <button type="button" className="btn sm" onClick={() => p.setTool('connector')}>Add another</button>}
+        </div>
+      </PartCardFrame>
+    );
+  }
   if (p.part === 'letters') {
     return (
       <PartCardFrame title="Lettering" onClose={p.onClose}>
-        <p className="card-hint">{p.editing ? 'Type to change the word on the ring.' : 'Click the letters to type.'}</p>
+        <p className="card-hint">{p.tool ? 'Placing a connector.' : p.editing ? 'Type to change the word on the ring.' : 'Click the letters to type.'}</p>
         <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
         <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
         {v.text.trim().includes(' ') && (
@@ -285,6 +341,7 @@ export function LetteredPartCard(p: PartCardProps) {
           </div>
         )}
         <div className="gap-top"><Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} /></div>
+        <div className="gap-top"><ConnectorTool v={v} ring={p.ring} tool={p.tool} setTool={p.setTool} /></div>
       </PartCardFrame>
     );
   }

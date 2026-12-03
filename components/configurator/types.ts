@@ -20,6 +20,8 @@ export interface PanelProps {
   stl: StlEvent | null;
   /** scroll a section into view (phones: tapping a part of the ring) */
   focus: { section: string; nonce: number } | null;
+  tool: string | null;
+  setTool: (tool: 'connector' | null) => void;
   actions: {
     resetView: () => void;
     saveImage: () => void;
@@ -31,10 +33,16 @@ export interface PanelProps {
 /** The small card shown next to a part of the ring the customer clicked (desktop). */
 export interface PartCardProps {
   part: RingPart;
+  /** for a connector: its position in the list, and the letters it joins */
+  index?: number;
+  pair?: { a: string; b: string } | null;
   params: Record<string, unknown>;
   update: (patch: Record<string, unknown>) => void;
   ring: RingInfo | null;
   structure: StructureInfo | null;
   editing: boolean;
   onClose: () => void;
+  /** the connector placing tool (null when off) */
+  tool: string | null;
+  setTool: (tool: 'connector' | null) => void;
 }

@@ -5,7 +5,7 @@
    returned api with  api.set({...}).  Everything it reports goes through  on(type, data):
      ready · busy · ring · structure · analysis · volume · samples · stl · interact · hover · select · params · error
    See HANDOFF.md §10 for the full contract. */
-const ENGINE={id:'lettered',version:1};
+const ENGINE={id:'lettered',version:2};
 let host={on:null},mounted=false;
 const emit=(type,data)=>{if(host.on)try{host.on(type,data);}catch(e){console.error(e);}};
 /* ---------------------------------------------------------------- fonts */
@@ -25,8 +25,13 @@ async function loadFonts(){
   }));
 }
 /* ---------------------------------------------------------------- state */
-const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',us:7,width:7,thick:1.8,shank:45,
-  metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,turn:false,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170};
+const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,
+  metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,turn:false,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
+  conns:[],light:'studio',hdri:'',hdriRot:0};
+/* UK (BS 6820) ring sizes: A = 0, B = 1, ... in half-size steps; inside circumference 37.5 mm + 1.25 mm a size */
+const ukDiameter=k=>(37.5+1.25*k)/Math.PI;
+const usToUk=us=>Math.round(((11.63+0.8128*us)*Math.PI-37.5)/1.25*2)/2;
+const ukLabel=k=>{const i=Math.floor(k),l='ABCDEFGHIJKLMNOPQRSTUVWXYZ';return (i<26?l[i]:'Z+'+(i-25))+(k-i>=0.5?'½':'');};
 const METALS={
   yellow:{n:'Yellow gold',f0:[1.0,0.74,0.30],yld:170,dens:15.6,c:'linear-gradient(135deg,#ffe9a8,#d9a63a 55%,#8f661b)'},
   rose:{n:'Rose gold',f0:[0.95,0.55,0.42],yld:190,dens:15.0,c:'linear-gradient(135deg,#ffd9c9,#d89480 55%,#8f5444)'},
@@ -47,10 +52,10 @@ function mount(opts){
 if(mounted)throw new Error('The Lettered engine is already mounted; dispose() it first.');
 host=opts||{};
 /* -------------------------------------------------------- ring geometry */
-const barT=()=>Math.max(0.6,0.5*st.thick);
+const barT=()=>Math.min(st.thick,Math.max(1.3,0.5*st.thick));   /* radial depth of bars and connectors: ≥ 1.3 mm */
 const grvD=()=>st.bevel?Math.min(0.24,0.13*st.thick):0;
 function geometry(){
-  const D=11.63+0.8128*st.us, rin=D/2, rout=rin+st.thick, rmid=(rin+rout)/2, Cmid=2*Math.PI*rmid;
+  const D=ukDiameter(st.uk), rin=D/2, rout=rin+st.thick, rmid=(rin+rout)/2, Cmid=2*Math.PI*rmid;
   const ppm=Math.min(46,4000/Cmid);
   const Wpx=Math.round(Cmid*ppm);
   const pad=1.2;
@@ -167,6 +172,7 @@ function rasterize(g,plan){
     }
   }
   info.joints=analyseJoints(g,plan,inst,W);info.inst=inst;
+  {const R0={W,H,ppm:g.ppm,plan,joints:info.joints,barD:barDims(g.ppm,cap/g.ppm)};info.conns=placeConns(R0,cx[2]);info.connSpots=connSpots(R0);info.barD=R0.barD;}
   if(st.bars&&plan.mode!=='plain'){cx[2].fillStyle='#fff';
     for(const j of info.joints) if(j.bar) for(const o of [-W,0,W]) cx[2].fillRect(j.bar.x0+o,j.bar.y0,j.bar.x1-j.bar.x0,j.bar.y1-j.bar.y0);}
   if(st.bevel&&plan.mode!=='plain'){const c1=cx[1];c1.strokeStyle='#fff';c1.lineWidth=2;c1.lineCap='round';c1.lineJoin='round';
@@ -272,6 +278,7 @@ uniform sampler2D uStress;
 uniform vec3 uF0; uniform float uRough;
 uniform vec3 uFloorAlb; uniform float uFloorRough;
 uniform vec3 uBgLo,uBgHi,uAmb; uniform float uEnvI;
+uniform sampler2D uHdri; uniform float uHdriOn,uHdriI,uHdriRot;
 out vec4 outc;
 const float PI=3.14159265359;
 uint rs;
@@ -325,7 +332,7 @@ float rectL(vec3 d,vec3 c,vec3 up,vec2 hf,float soft){
   vec2 p=vec2(dot(d,t),dot(d,b))/z; vec2 q=abs(p)-hf; float m=max(q.x,q.y);
   return 1.0-smoothstep(-soft,soft,m);
 }
-vec3 envMap(vec3 d){
+vec3 envStudio(vec3 d){
   vec3 col=uAmb*(0.55+0.45*smoothstep(-0.3,0.9,d.y));
   col+=vec3(1.0,0.97,0.92)*7.0*rectL(d,normalize(vec3(0.0,1.0,0.12)),vec3(0,0,1),vec2(0.85,0.55),0.18);
   col+=vec3(1.0,0.95,0.88)*9.0*rectL(d,normalize(vec3(-0.85,0.55,0.8)),vec3(0,1,0),vec2(0.40,0.65),0.12);
@@ -333,6 +340,11 @@ vec3 envMap(vec3 d){
   col+=vec3(1.0,1.0,1.0)*8.0*rectL(d,normalize(vec3(0.1,0.30,-1.0)),vec3(0,1,0),vec2(0.95,0.12),0.08);
   col+=vec3(1.0,0.98,0.95)*2.2*rectL(d,normalize(vec3(0.15,0.12,1.0)),vec3(0,1,0),vec2(1.2,0.16),0.10);
   return col*uEnvI;
+}
+/* an HDRI (equirectangular, m9) replaces the studio lights when loaded; the backdrop behind the ring stays the studio */
+vec3 envMap(vec3 d){
+  if(uHdriOn>0.5){vec2 uv=vec2(atan(d.x,-d.z)*(0.5/PI)+0.5+uHdriRot,acos(clamp(d.y,-1.0,1.0))*(1.0/PI));return textureLod(uHdri,uv,0.5).rgb*uHdriI;}
+  return envStudio(d);
 }
 vec3 bgPrimary(vec3 rd){return mix(uBgLo,uBgHi,smoothstep(-0.25,0.55,rd.y));}
 /* --------------------------------- sampling --------------------------------- */
@@ -504,11 +516,12 @@ const cam={az:0,el:0.5,dist:90,dgoal:90,tx:0,ty:0,tz:0};
 let count=0,draft=false,interacting=false,idleTimer=0,passes=1,maxSamples=1500,dirtyUniforms=true;
 let ringInfo={rout:10,cy:3.5,Hs:10,rmid:9,halfT:0.9,boundH:5,standing:0};
 /* The page may cover parts of the canvas with its UI (insets, CSS px). The ring is framed in the free area that is left:
-   the camera keeps its distance maths but the image is shifted (an off-axis "shift lens"), so perspective stays natural. */
-const insets={top:0,right:0,bottom:0,left:0};
-function freeArea(){const W=Math.max(1,canvas.clientWidth),H=Math.max(1,canvas.clientHeight);
-  return {W,H,w:Math.max(1,W-insets.left-insets.right),h:Math.max(1,H-insets.top-insets.bottom)};}
-function shiftNDC(){const a=freeArea();return [(insets.left+a.w/2-a.W/2)/(0.5*a.H),-(insets.top+a.h/2-a.H/2)/(0.5*a.H)];}
+   the camera keeps its distance maths but the image is shifted (an off-axis "shift lens"), so perspective stays natural.
+   setInsets(o,{shiftOnly:true}) only slides the ring over (a card opening beside it) and keeps the framing distance. */
+const insets={top:0,right:0,bottom:0,left:0},zoomInsets={top:0,right:0,bottom:0,left:0};
+function freeArea(ins){ins=ins||zoomInsets;const W=Math.max(1,canvas.clientWidth),H=Math.max(1,canvas.clientHeight);
+  return {W,H,w:Math.max(1,W-ins.left-ins.right),h:Math.max(1,H-ins.top-ins.bottom)};}
+function shiftNDC(){const a=freeArea(insets);return [(insets.left+a.w/2-a.W/2)/(0.5*a.H),-(insets.top+a.h/2-a.H/2)/(0.5*a.H)];}
 /* home distance frames the whole ring in the free area (further back on narrow areas); zoom runs from 32 mm to 2.5x home */
 function homeDist(){if(st.lens==='fisheye')return fishHome();const a=freeArea();const asp=a.w/a.h;return Math.max(60,8.4*ringInfo.rout)*Math.max(1,1.2/asp)*(a.H/a.h);}
 let userZoomed=false;
@@ -526,7 +539,7 @@ function fishHome(){const g=fishGeom();
   const al=2*Math.asin(Math.min(0.99,rt/(2*g.f)));
   return Math.max(minDist(),ringBound()/Math.sin(al));}
 function defaultView(smoothReset){
-  cam.az=0; cam.el=st.pose==='lying'?0.52:0.75; const dd=homeDist();cam.dgoal=dd;if(!smoothReset)cam.dist=dd;
+  cam.az=0; cam.el=st.pose==='lying'?0.52:0.75; const dd=homeDist();cam.dgoal=dd;if(!smoothReset){cam.dist=dd;snapFocus();}
   cam.ty=ringInfo.cy; resetAccum();
 }
 /* orbit camera about the ring centre (mm): pos, forward, right, up */
@@ -537,6 +550,19 @@ function getCamera(){
   return {pos,f,r,u};
 }
 function resetAccum(){count=0;}
+/* ---- autofocus: the lens focuses on the ring's centre the way a real camera does: the focus distance follows the camera
+   on a spring, so zooming blurs and then sharpens. After a big zoom out it sometimes hunts: overshoots and settles back. */
+const af={f:90,v:0,g0:0,gT:-1e9,rolled:true,hunt:false};
+function zoomGesture(){const t=performance.now();if(t-af.gT>450){af.g0=cam.dist;af.rolled=false;}af.gT=t;}
+function snapFocus(){af.f=cam.dist;af.v=0;af.hunt=false;}
+function stepFocus(dt){
+  const t=cam.dist,f0=af.f,now=performance.now();
+  if(!af.rolled&&cam.dgoal/af.g0>1.5){af.rolled=true;af.hunt=Math.random()<0.55;}
+  const w=af.hunt?8:12,z=af.hunt?0.3:1,n=Math.max(1,Math.ceil(dt/0.006)),h=dt/n;
+  for(let i=0;i<n;i++){af.v+=(w*w*(t-af.f)-2*z*w*af.v)*h;af.f+=af.v*h;}
+  if(Math.abs(t-af.f)<4e-4*t&&Math.abs(af.v)<0.01*t&&now-af.gT>300)snapFocus();
+  if(Math.abs(af.f-f0)>1e-4*t){resetAccum();bump();}
+}
 function sizeTargets(){
   const cw=canvas.clientWidth, ch=canvas.clientHeight;
   const dpr=Math.min(window.devicePixelRatio||1,1.5);
@@ -559,7 +585,7 @@ async function rebuild(){
     const fields=await sdfAll(masks,W,H,g.ppm); if(!alive){building=false;return;}
     for(let c=0;c<4;c++){const s=fields[c]; if(s) for(let i=0;i<W*H;i++)data[i*4+c]=s[i];}
     RING={data,W,H,ppm:g.ppm,Hs:g.Hs,rmid:g.rmid,rin:g.rin,g,plan,joints:info.joints||[],cap:plan.cap,
-      inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap)};
+      inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap),conns:info.conns||[],barD:info.barD,connSpots:info.connSpots||0};
     gl.bindTexture(gl.TEXTURE_2D,sdfTex);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,W,H,0,gl.RGBA,gl.FLOAT,data);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -572,7 +598,8 @@ async function rebuild(){
     const letters=plan.mode==='plain'?100:Math.round(plan.cap/(st.width*g.ppm)*100);
     emit('ring',{ok:cc.comps===1,pieces:cc.comps,mode:plan.mode,diameter:g.D,letterHeight:plan.cap/g.ppm,letterScale:letters,
       repeats:plan.n||1,widthScale:plan.mode==='cyc'?plan.s:1,shank:plan.mode==='shank'?info.shankMM:null,
-      bandWidth:plan.mode==='shank'?Math.max(6,Math.round(st.shank/100*plan.cap))/g.ppm:null});
+      bandWidth:plan.mode==='shank'?Math.max(6,Math.round(st.shank/100*plan.cap))/g.ppm:null,
+      conns:(info.conns||[]).map(c=>({k:c.k,y:c.y,ok:c.ok,a:c.a,b:c.b})),connSpots:info.connSpots||0});
     resetAccum();
     if(typeof structureChanged==='function')structureChanged(plan,cc);
   }catch(e){console.error(e);fatal('Could not build the ring: '+e.message,true);}
@@ -594,12 +621,14 @@ function renderPass(){
   gl.uniform2f(P.uRes,rw,rh);gl.uniform1f(P.uCount,count);gl.uniform1ui(P.uSeed,(count*2654435761+((Math.random()*4294967295)>>>0))>>>0);
   gl.uniform1i(P.uMaxB,(draft||st.turn)?5:7);
   setU(P,'uCam',pos);setU(P,'uRight',r);setU(P,'uUp',up);setU(P,'uFwd',f);
-  setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',cam.dist);
+  setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',Math.max(1,af.f));
   if(fishMix>0){const g=fishGeom();setU(P,'uFishF',g.f);setU(P,'uFishEdge',g.edge);setU(P,'uAperture',st.dof*(cam.dist/90)*lerp(1,g.f*Math.tan(0.2),fishMix));}
   else setU(P,'uAperture',st.dof*(cam.dist/90));
   setU(P,'uFishMix',fishMix);setU(P,'uFogD',fishMix>0?lerp(650,240,fishMix):650);   /* fisheye: floor melts into the backdrop sooner, like a studio sweep */
   setU(P,'uRmid',ringInfo.rmid);setU(P,'uHalfT',ringInfo.halfT);setU(P,'uStripH',ringInfo.Hs);setU(P,'uRR',Math.min(0.34,st.thick*0.19));setU(P,'uStep',Math.min(0.4,st.thick*0.2));setU(P,'uBarT',barT());setU(P,'uGrvD',grvD());
   setU(P,'uHeat',st.heat?1:0);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,stressTex);gl.uniform1i(P.uStress,2);
+  gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,HDRI.tex);gl.uniform1i(P.uHdri,3);
+  setU(P,'uHdriOn',hdriOn()?1:0);setU(P,'uHdriI',HDRI.scale*sf.envI);setU(P,'uHdriRot',st.hdriRot/360);
   setU(P,'uBoundR',ringInfo.boundR||ringInfo.rout+0.4);setU(P,'uBoundH',ringInfo.boundH);setU(P,'uCy',ringInfo.cy);setU(P,'uStanding',ringInfo.standing);
   setU(P,'uF0',mt.f0);setU(P,'uRough',FINISH[st.finish].r);
   setU(P,'uFloorAlb',sf.alb);setU(P,'uFloorRough',sf.rough);setU(P,'uBgLo',sf.lo);setU(P,'uBgHi',sf.hi);setU(P,'uAmb',sf.amb);setU(P,'uEnvI',sf.envI);
@@ -620,6 +649,7 @@ function frame(now){
   const prevD=cam.dist;cam.dist=Math.exp(lerp(Math.log(cam.dist),Math.log(cam.dgoal),1-Math.exp(-dt*8)));
   if(Math.abs(Math.log(cam.dist/prevD))>1e-4)resetAccum();
   if(Math.abs(Math.log(cam.dgoal/cam.dist))>0.004)bump();
+  stepFocus(dt);
   if(st.turn&&!interacting){cam.az+=dt*0.35;resetAccum();}
   const fishGoal=st.lens==='fisheye'?1:0;
   if(fishMix!==fishGoal){fishMix+=(fishGoal-fishMix)*(1-Math.exp(-dt*5));if(Math.abs(fishGoal-fishMix)<1e-3)fishMix=fishGoal;resetAccum();bump();}
@@ -648,7 +678,7 @@ canvas.addEventListener('pointermove',e=>{
   if(ptrs.size===1&&down&&down.gizmo){if(down.moved)uiGizmoDrag(cssPt(e),down.gizmo);ptrs.set(e.pointerId,[e.clientX,e.clientY]);return;}
   if(ptrs.size===1&&(!down||down.moved)){cam.az-=(e.clientX-p[0])*0.006;cam.el=Math.min(1.5,Math.max(0.03,cam.el+(e.clientY-p[1])*0.005));bump();}
   ptrs.set(e.pointerId,[e.clientX,e.clientY]);
-  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);cam.dist=cam.dgoal=Math.min(maxDist(),Math.max(minDist(),dist0*pinch0/Math.max(d,1)));userZoomed=true;bump();}
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);zoomGesture();cam.dist=cam.dgoal=Math.min(maxDist(),Math.max(minDist(),dist0*pinch0/Math.max(d,1)));userZoomed=true;bump();}
 },on);
 const endp=e=>{
   const d=down,click=!!d&&!d.moved&&ptrs.size===1&&e.type==='pointerup';ptrs.delete(e.pointerId);down=null;
@@ -658,34 +688,41 @@ const endp=e=>{
 };
 canvas.addEventListener('pointerup',endp,on);canvas.addEventListener('pointercancel',endp,on);
 canvas.addEventListener('pointerleave',()=>{if(!ptrs.size&&ui.hover){ui.hover=null;ui.gizmoHot=null;emit('hover',{part:null});setCursor();}},on);
-canvas.addEventListener('wheel',e=>{e.preventDefault();const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(maxDist(),Math.max(minDist(),cam.dgoal*Math.exp(dy*0.0017)));userZoomed=true;bump();emit('interact',{kind:'zoom'});},{passive:false,signal:ac.signal});
+canvas.addEventListener('wheel',e=>{e.preventDefault();zoomGesture();const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(maxDist(),Math.max(minDist(),cam.dgoal*Math.exp(dy*0.0017)));userZoomed=true;bump();emit('interact',{kind:'zoom'});},{passive:false,signal:ac.signal});
 const ro=new ResizeObserver(()=>{rw=0;sizeTargets();if(!userZoomed&&RING)cam.dgoal=homeDist();});ro.observe(canvas);
 
 /* ---------------------------------------------------------------------- API */
-const NUM={us:[3,14,0.5],width:[4,12,0.5],thick:[1.2,3.2,0.1],shank:[15,100,5],load:[5,80,5],exposure:[0.4,2.2,0.05],dof:[0,1.5,0.05],fov:[120,180,5]};
-const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing'],lens:['standard','fisheye']};
+const NUM={hdriRot:[0,360,1],uk:[0,30,0.5],width:[4,12,0.5],thick:[1.4,3.2,0.1],shank:[15,100,5],load:[5,80,5],exposure:[0.4,2.2,0.05],dof:[0,1.5,0.05],fov:[120,180,5]};
+const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing'],lens:['standard','fisheye'],light:['studio','hdri']};
 const BOOL=['repeat','turn','bars','bevel','heat'];
-const cleanText=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9 &+\-#'\/@$]/g,'').slice(0,24);
+const cleanText=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9 &+\-#\/@$]/g,'').slice(0,24);
+/* connectors: at most 8, each {k: gap index, y: mm from the mid-plane} */
+const cleanConns=v=>Array.isArray(v)?v.slice(0,8).filter(c=>c&&Number.isInteger(+c.k)&&+c.k>=0&&+c.k<64&&Number.isFinite(+c.y))
+  .map(c=>({k:+c.k,y:Math.max(-8,Math.min(8,Math.round(+c.y*100)/100))})):null;
 const snap=(v,[lo,hi,stp])=>{v=Math.min(hi,Math.max(lo,+v));return +(Math.round((v-lo)/stp)*stp+lo).toFixed(4);};
 /* write a patch into st; returns what has to happen next (geometry delay, pose change, …) */
 function applyPatch(patch){
-  const r={geo:-1,pose:false,stress:false,accum:false,turn:false,lens:false};
-  for(const [k,v] of Object.entries(patch||{})){
+  const r={geo:-1,pose:false,stress:false,accum:false,turn:false,lens:false,hdri:false};
+  for(let [k,v] of Object.entries(patch||{})){
     let nv;
+    if(k==='us'){if(patch.uk!=null||!Number.isFinite(+v))continue;k='uk';v=usToUk(+v);}   /* older pages sent US sizes */
     if(k==='text')nv=cleanText(v);
-    else if(NUM[k]){if(!Number.isFinite(+v))continue;nv=snap(v,NUM[k]);}
+    else if(NUM[k]){if(v==null||v===''||!Number.isFinite(+v))continue;nv=snap(v,NUM[k]);}
     else if(ENUM[k]){if(!ENUM[k].includes(v))continue;nv=v;}
     else if(BOOL.includes(k))nv=!!v;
+    else if(k==='conns'){nv=cleanConns(v);if(!nv||JSON.stringify(nv)===JSON.stringify(st.conns))continue;}
+    else if(k==='hdri'){if(v!=null&&typeof v!=='string')continue;nv=String(v||'').slice(0,1000);}
     else continue;
     if(st[k]===nv)continue;
     st[k]=nv;
     if(k==='text')r.geo=r.geo<0?220:Math.min(r.geo,220);
-    else if(k==='us'||k==='width'||k==='thick'||k==='shank')r.geo=r.geo<0?120:Math.min(r.geo,120);
-    else if(k==='repeat'||k==='font'||k==='gap'||k==='bars'||k==='bevel')r.geo=r.geo<0?10:Math.min(r.geo,10);
+    else if(k==='uk'||k==='width'||k==='thick'||k==='shank')r.geo=r.geo<0?120:Math.min(r.geo,120);
+    else if(k==='repeat'||k==='font'||k==='gap'||k==='bars'||k==='bevel'||k==='conns')r.geo=r.geo<0?10:Math.min(r.geo,10);
     else if(k==='pose')r.pose=true;
     else if(k==='metal'||k==='load'){r.stress=true;r.accum=true;}
     else if(k==='turn')r.turn=true;
     else if(k==='lens'||k==='fov')r.lens=true;
+    else if(k==='hdri')r.hdri=true;
     else r.accum=true;                                   /* finish, surface, exposure, dof, heat */
   }
   return r;
@@ -696,13 +733,17 @@ function set(patch){
   if(r.pose){userZoomed=false;clearTimeout(rbTimer);rebuild().then(()=>defaultView());}
   else if(r.geo>=0)scheduleRebuild(r.geo);
   if(r.stress&&typeof applyStress==='function')applyStress();
+  if(r.hdri)loadHdri(st.hdri);
   if(r.lens){userZoomed=false;if(RING)cam.dgoal=homeDist();}
   if(r.accum||r.turn||r.lens)resetAccum();
   return Object.assign({},st);
 }
-function setInsets(o){
-  let ch=false;for(const k of ['top','right','bottom','left']){const v=Math.max(0,Math.round(+(o&&o[k])||0));if(insets[k]!==v){insets[k]=v;ch=true;}}
-  if(ch){resetAccum();if(!userZoomed&&RING)cam.dgoal=homeDist();}
+function setInsets(o,opt){
+  const shiftOnly=!!(opt&&opt.shiftOnly);let ch=false,chz=false;
+  for(const k of ['top','right','bottom','left']){const v=Math.max(0,Math.round(+(o&&o[k])||0));
+    if(insets[k]!==v){insets[k]=v;ch=true;}if(!shiftOnly&&zoomInsets[k]!==v){zoomInsets[k]=v;chz=true;}}
+  if(ch||chz)resetAccum();
+  if(chz&&!userZoomed&&RING)cam.dgoal=homeDist();
 }
 /* the current render as an image; with size, a square crop around the ring scaled to size px */
 function snapshot(o){
@@ -719,18 +760,19 @@ function dispose(){
   if(ui.ctx){ui.ctx.setTransform(1,0,0,1,0,0);ui.ctx.clearRect(0,0,ui.overlay.width,ui.overlay.height);}canvas.style.cursor='';
   if(typeof FEM_STATE!=='undefined'){clearTimeout(FEM_STATE.timer);if(FEM_STATE.worker){FEM_STATE.worker.terminate();FEM_STATE.worker=null;}}
   if(SDFW.pool){SDFW.pool.forEach(w=>w.terminate());SDFW.pool=null;}SDFW.ok=false;
+  HDRI.token++;if(HDRI.tex){gl.deleteTexture(HDRI.tex);HDRI.tex=null;}
   if(window.__lettered&&window.__lettered.api===api)delete window.__lettered;
   host={on:null};
 }
 /* direct manipulation (m8): the page turns it on, reports the caret while it edits the word, and may clear the selection */
-function setInteractive(v){ui.interactive=!!v;if(!ui.interactive){ui.hover=null;ui.sel=null;ui.edit=null;ui.gizmoHot=null;canvas.style.cursor='';}}
+function setInteractive(v){ui.interactive=!!v;if(!ui.interactive){ui.hover=null;ui.sel=null;ui.edit=null;ui.gizmoHot=null;ui.tool=null;ui.preview=null;canvas.style.cursor='';}}
 function setEditing(o){
   if(o&&o.active){const c=Math.max(0,o.caret|0);if(!ui.edit||ui.edit.caret!==c||ui.edit.text!==st.text){ui.edit={caret:c,text:st.text,followed:false};ui.editAt=performance.now();}if(ui.sel!=='letters')ui.sel='letters';}
   else ui.edit=null;
 }
-function select(part){ui.sel=part==='letters'||part==='band'?part:null;if(ui.sel!=='letters')ui.edit=null;return ui.sel?bboxOf(ui.sel):null;}
+function select(part,index){ui.sel=part==='letters'||part==='band'?part:part==='conn'&&st.conns[index]?'conn:'+index:null;if(ui.sel!=='letters')ui.edit=null;return ui.sel?bboxOf(ui.sel):null;}
 const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),setInsets,
-  setInteractive,setEditing,select,setOverlayStyle:o=>{Object.assign(ui.style,o||{});},
+  setInteractive,setEditing,select,setTool,layout,setOverlayStyle:o=>{Object.assign(ui.style,o||{});},
   resetView:()=>{userZoomed=false;defaultView(true);},
   snapshot,exportSTL,saveSTLAgain:()=>deliverSTL(),
   catalog:()=>({fonts:Object.keys(FONTS).map(k=>({id:k,label:FONTS[k].label,family:`RF-${k}`})),metals:Object.keys(METALS),finishes:Object.keys(FINISH),surfaces:Object.keys(SURF)}),
@@ -738,8 +780,9 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
 
 /* --------------------------------------------------------------------- boot */
 applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
+if(st.hdri)loadHdri(st.hdri);
 if(host.overlay&&host.overlay.getContext){ui.overlay=host.overlay;ui.ctx=host.overlay.getContext('2d');}
-window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
+window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;snapFocus();if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),get ui(){return ui},get af(){return af},get hdri(){return HDRI},project:p=>project(p),caretX:c=>caretX(c)};
 mounted=true;
 (async()=>{
   await fontsReady(); if(!alive)return;
