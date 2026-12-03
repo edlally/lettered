@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PanelProps, PartCardProps } from '@/components/configurator/types';
 import { PartCardFrame } from '@/components/ui/PartCard';
-import { Chips, Section, Segmented, Slider, Swatches, Tiles, Toggle } from '@/components/ui/controls';
+import { Chips, Section, Segmented, Slider, Swatches, Toggle } from '@/components/ui/controls';
 import { Guide, type GuideStep } from '@/components/ui/Guide';
 import { formatPrice } from '@/lib/money';
+import type { AnalysisInfo, RingInfo } from '@/components/engine/types';
 import { cleanText, FINISHES, FONTS, GAPS, METALS, RANGES, ringDiameter, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
 import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
@@ -18,14 +19,21 @@ type LetteredParams = {
   lens: Id<typeof LENSES>; fov: number;
 };
 
-const fontOf = (id: string) => `"RF-${id}", system-ui, sans-serif`;
 const sizeLabel = (us: number) => `US ${us} · Ø ${ringDiameter(us).toFixed(1)} mm`;
-type TabId = 'design' | 'material' | 'fit' | 'studio' | 'share';
+const mm = (x: number) => `${x.toFixed(1)} mm`;
+/** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
+const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
+type TabId = 'design' | 'material' | 'strength' | 'studio';
 const TABS: { id: TabId; label: string }[] = [
-  { id: 'design', label: 'Design' }, { id: 'material', label: 'Metal & size' }, { id: 'fit', label: 'Fit' },
-  { id: 'studio', label: 'Studio' }, { id: 'share', label: 'Share' },
+  { id: 'design', label: 'Design' }, { id: 'material', label: 'Metal & size' },
+  { id: 'strength', label: 'Strength' }, { id: 'studio', label: 'Studio' },
 ];
-const SEC_TAB: Record<string, TabId> = { word: 'design', lettering: 'design', metal: 'material', size: 'material', fit: 'fit', strength: 'fit', studio: 'studio', share: 'share' };
+const SEC_TAB: Record<string, TabId> = {
+  word: 'design', metal: 'material', size: 'material', stress: 'strength', supports: 'strength', proportions: 'strength',
+  studio: 'studio', share: 'studio',
+};
+type Done = Extract<AnalysisInfo, { state: 'done' }>;
+const BADGE: Record<Done['verdict'], string> = { good: 'Strong', marginal: 'Light wear', weak: 'Too weak', broken: 'Not connected' };
 const STL_QUALITY = [
   { id: '0.12', label: 'Draft' },
   { id: '0.08', label: 'Standard' },
@@ -55,18 +63,16 @@ export function LetteredPanel(p: PanelProps) {
       </div>
     </div>
   );
-  const fonts = <Tiles label="Lettering style" options={FONTS} value={v.font} onChange={(font) => p.update({ font })} sample="ABC" fontOf={fontOf} />;
   const metals = <Swatches label="Metal" options={METALS} value={v.metal} onChange={(m) => p.update({ metal: m })} />;
   const size = <Slider label="Ring size" {...RANGES.us} value={v.us} onChange={(us) => p.update({ us })} display={sizeLabel(v.us)} />;
 
   if (p.phase === 'guide') {
-    const next = () => p.setStep(Math.min(4, p.step + 1));
+    const next = () => p.setStep(Math.min(3, p.step + 1));
     const steps: GuideStep[] = [
       {
         key: 'word', title: 'Your word', hint: 'A name, a date or initials. Type here, or click the letters on the ring.',
         body: (<>{word(next)}<Chips items={SUGGESTIONS} onPick={(s) => p.update({ text: s.text, repeat: !!s.repeat })} /></>),
       },
-      { key: 'style', title: 'Lettering', hint: 'Pick the style of your letters.', body: fonts },
       {
         key: 'metal', title: 'Metal', hint: metal ? metal.label : 'Choose your metal.',
         body: (<>{metals}<div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div></>),
@@ -78,11 +84,10 @@ export function LetteredPanel(p: PanelProps) {
           <div className="review">
             <dl>
               <div><dt>Word</dt><dd>{v.text.trim() || 'Plain band'}</dd></div>
-              <div><dt>Style</dt><dd>{FONTS.find((f) => f.id === v.font)?.label}</dd></div>
               <div><dt>Metal</dt><dd>{metal?.label}{v.finish !== 'polished' ? `, ${v.finish}` : ''}</dd></div>
               <div><dt>Size</dt><dd>{sizeLabel(v.us)}</dd></div>
             </dl>
-            {p.ring && !p.ring.ok && <p className="warn">Some letters don’t touch, so this ring would come apart. Try another style.</p>}
+            {p.ring && !p.ring.ok && <p className="warn">Some letters don’t touch, so this ring would come apart. Set <b>Between words</b> to Touch when you explore the options.</p>}
             <div className="buy">
               <div className={`price${p.pricePending ? ' is-pending' : ''}`}>{p.price != null ? formatPrice(p.price) : '—'}
                 <small>{p.grams != null ? `≈ ${p.grams.toFixed(1)} g` : 'Calculating'}</small></div>
@@ -95,10 +100,10 @@ export function LetteredPanel(p: PanelProps) {
     return <Guide steps={steps} step={p.step} onStep={p.setStep} onFinish={p.finishGuide} onSkip={p.finishGuide} finishLabel="Explore every option" />;
   }
 
-  return <FullPanel {...p} v={v} word={word()} fonts={fonts} metals={metals} size={size} metalLabel={metal?.label ?? ''} />;
+  return <FullPanel {...p} v={v} word={word()} metals={metals} size={size} metalLabel={metal?.label ?? ''} />;
 }
 
-function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: ReactNode; metals: ReactNode; size: ReactNode; metalLabel: string }) {
+function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals: ReactNode; size: ReactNode; metalLabel: string }) {
   const { v } = p;
   const [stlQ, setStlQ] = useState<(typeof STL_QUALITY)[number]['id']>('0.08');
   const r = p.ring;
@@ -112,6 +117,23 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
     const t = SEC_TAB[p.focus.section];
     if (t) setTab(t);
   }, [p.focus]);
+  /* The Strength tab shows the stress colours on the ring while it is open (unless the customer turns them off),
+     and hands the view back as it was when they leave. */
+  const { update } = p;
+  const autoHeat = useRef(false);
+  const heatOn = v.heat;
+  const heatRef = useRef(heatOn);
+  useEffect(() => { heatRef.current = heatOn; }, [heatOn]);
+  useEffect(() => {
+    if (tab !== 'strength') return;
+    if (!heatRef.current) { autoHeat.current = true; update({ heat: true }); }
+    return () => { if (autoHeat.current) { autoHeat.current = false; update({ heat: false }); } };
+  }, [tab, update]);
+  const setHeat = (heat: boolean) => { autoHeat.current = false; update({ heat }); };
+  /* keep the last verdict on screen (dimmed) while the next one is worked out, instead of flashing "Analysing…" */
+  const [shown, setShown] = useState<Done | null>(a);
+  if (a && a !== shown) setShown(a);
+  const pending = !a;
   useEffect(() => {
     if (!p.focus) return;
     const el = bodyRef.current?.querySelector<HTMLElement>(`[data-sec="${p.focus.section}"]`);
@@ -126,11 +148,13 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
     : v.bars ? (s.bars ? `${s.bars} thin joint${s.bars > 1 ? 's' : ''} reinforced from inside` : 'Every joint is already solid')
     : s.weak ? `${s.weak} thin joint${s.weak > 1 ? 's' : ''} found` : 'Every joint is already solid';
 
-  const verdict = !a ? 'Analysing…'
-    : a.verdict === 'broken' ? 'The letters are not all connected.'
-    : a.verdict === 'good' ? `Comfortably strong at ${a.load} N.`
-    : a.verdict === 'marginal' ? `Close to its limit at ${a.load} N — fine for light wear.`
-    : `Would bend at ${a.load} N. Deeper letters help.`;
+  const sh = shown;
+  const verdict = !sh ? 'Working it out…'
+    : sh.verdict === 'broken' ? 'The letters are not all connected, so it would come apart.'
+    : sh.verdict === 'good' ? `Comfortably strong under a ${sh.load} N squeeze.`
+    : sh.verdict === 'marginal' ? `Close to its limit at ${sh.load} N — fine for light wear.`
+    : `Would bend at ${sh.load} N. Deeper or taller letters, or a wider band, help.`;
+  const where = sh?.worst && !sh.broken ? ` Most stressed between ${sh.worst.a} and ${sh.worst.b.trim() || 'the space'}.` : '';
 
   let stlText: ReactNode = 'Watertight, 1:1, millimetres.';
   if (p.stl?.phase === 'progress') stlText = `Building the solid… ${Math.round(p.stl.progress * 100)}%`;
@@ -159,17 +183,13 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
         {tab === 'design' && (<Section id="word" title="Word" index={i++}>
           {p.word}
           <Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} />
-          {r && r.letterScale < 99 && <p className="note">Letters scaled to {r.letterScale}% to fit.</p>}
-        </Section>)}
-
-        {tab === 'design' && (<Section id="lettering" title="Lettering" index={i++}>
-          {p.fonts}
           {v.text.trim().includes(' ') && (
             <div className="row-label">
               <span>Between words</span>
               <Segmented label="Between words" options={GAPS} value={v.gap} onChange={(gap) => p.update({ gap })} />
             </div>
           )}
+          {r && r.letterScale < 99 && <p className="note">Letters scaled to {r.letterScale}% to fit.</p>}
         </Section>)}
 
         {tab === 'material' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>
@@ -179,28 +199,25 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
 
         {tab === 'material' && (<Section id="size" title="Size" index={i++}>{p.size}</Section>)}
 
-        {tab === 'fit' && (<Section id="fit" title="Fit" index={i++}>
-          <Slider label="Band width" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={`${v.width.toFixed(1)} mm`} />
-          <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={`${v.thick.toFixed(1)} mm`} />
-          <Slider label="Back band" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={`${v.shank}%`}
-            disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
+        {tab === 'strength' && (<Section id="stress" title="Strength" index={i++}
+          aside={sh ? <span className={`badge verdict-${sh.verdict}${pending ? ' is-pending' : ''}`}>{BADGE[sh.verdict]}</span> : null}>
+          <p className={`verdict-line verdict-${sh?.verdict ?? 'busy'}${pending ? ' is-pending' : ''}`} role="status">{verdict}{where}</p>
+          <Toggle label="Show stress on the ring" hint="Warm colours bend first" checked={v.heat} onChange={setHeat} />
+          {v.heat && (<div className="legend" aria-hidden><i /><div><span>Low</span><span>Yield</span></div></div>)}
+          <Slider label="Squeeze test" min={5} max={80} step={5} value={v.load} onChange={(load) => p.update({ load })} display={`${v.load} N`} />
+          <p className="fine left">Indicative only, not an engineering guarantee.</p>
         </Section>)}
 
-        {tab === 'fit' && (<Section id="strength" title="Strength" index={i++}>
+        {tab === 'strength' && (<Section id="supports" title="Supports" index={i++}>
           <Toggle label="Reinforce thin joints" hint={barsHint} checked={v.bars} onChange={(bars) => p.update({ bars })} />
           <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
-          <Toggle label="Stress preview" hint="Simulated squeeze test" checked={v.heat} onChange={(heat) => p.update({ heat })} />
-          {v.heat && (
-            <div className="stress">
-              <div className="legend" aria-hidden><i /><div><span>Low</span><span>Yield</span></div></div>
-              <Slider label="Squeeze" min={5} max={80} step={5} value={v.load} onChange={(load) => p.update({ load })} display={`${v.load} N`} />
-              <p className={`note verdict-${a?.verdict ?? 'busy'}`}>
-                {verdict}
-                {a?.worst && !a.broken ? ` Highest at ${a.worst.a}–${a.worst.b.trim() || 'space'}.` : ''}
-              </p>
-              <p className="fine left">Indicative only, not an engineering guarantee.</p>
-            </div>
-          )}
+        </Section>)}
+
+        {tab === 'strength' && (<Section id="proportions" title="Proportions" index={i++}>
+          <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
+          <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
+          <Slider label="Band width" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={mm(bandMM(v, r))}
+            disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
         </Section>)}
 
         {tab === 'studio' && (<Section id="studio" title="Studio" index={i++}>
@@ -217,13 +234,11 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
           </div>
           <Slider label="Light" min={0.4} max={2.2} step={0.05} value={v.exposure} onChange={(exposure) => p.update({ exposure })} display={`${v.exposure.toFixed(2)}×`} />
           <Slider label="Focus blur" min={0} max={1.5} step={0.05} value={v.dof} onChange={(dof) => p.update({ dof })} display={v.dof === 0 ? 'Off' : v.dof.toFixed(2)} />
-          <div className="btn-row">
-            <button type="button" className="btn sm" onClick={p.actions.saveImage}>Save image</button>
-          </div>
         </Section>)}
 
-        {tab === 'share' && (<Section id="share" title="Share & 3D file" index={i++}>
+        {tab === 'studio' && (<Section id="share" title="Share & 3D file" index={i++}>
           <div className="btn-row">
+            <button type="button" className="btn sm" onClick={p.actions.saveImage}>Save image</button>
             <button type="button" className="btn sm" onClick={p.actions.copyLink}>Copy link</button>
           </div>
           <div className="row-label gap-top">
@@ -237,7 +252,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; fonts: 
 
       <div className="panel-foot">
         {r && !r.ok && (
-          <p className="warn">Some letters don’t touch, so this ring would come apart. Try <b>Touch</b> spacing or a bolder style.</p>
+          <p className="warn">Some letters don’t touch, so this ring would come apart. Try <b>Touch</b> between words, or a wider band.</p>
         )}
         <div className="buy">
           <div className={`price${p.pricePending ? ' is-pending' : ''}`} aria-live="polite">
@@ -261,7 +276,8 @@ export function LetteredPartCard(p: PartCardProps) {
     return (
       <PartCardFrame title="Lettering" onClose={p.onClose}>
         <p className="card-hint">{p.editing ? 'Type to change the word on the ring.' : 'Click the letters to type.'}</p>
-        <Tiles label="Lettering style" options={FONTS} value={v.font} onChange={(font) => p.update({ font })} sample="ABC" fontOf={fontOf} />
+        <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
+        <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
         {v.text.trim().includes(' ') && (
           <div className="row-label">
             <span>Between words</span>
@@ -269,17 +285,15 @@ export function LetteredPartCard(p: PartCardProps) {
           </div>
         )}
         <div className="gap-top"><Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} /></div>
-        <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={`${v.thick.toFixed(1)} mm`} />
       </PartCardFrame>
     );
   }
   return (
     <PartCardFrame title="Band" onClose={p.onClose}>
-      <Slider label="Back band" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={`${v.shank}%`}
+      <Slider label="Band width" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={mm(bandMM(v, p.ring))}
         disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
-      <Slider label="Band width" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={`${v.width.toFixed(1)} mm`} />
-      <Slider label="Depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={`${v.thick.toFixed(1)} mm`} />
-      <p className="card-hint">Or drag the arrows on the ring to change the width.</p>
+      <Slider label="Depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
+      <p className="card-hint">Or drag the arrows on the ring.</p>
     </PartCardFrame>
   );
 }

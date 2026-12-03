@@ -1,7 +1,8 @@
 /* ====================================================================
    PART 8 — direct manipulation in 3D
    Hover / select the ring's parts (the lettering, the plain back band), a text caret drawn on the face of the letters
-   while the page edits the word, and an up/down gumball that changes the band width.
+   while the page edits the word, and an up/down gumball on the selected part: the letter height on the lettering,
+   the width of the plain band on the band (shank, % of the letter height, shown in mm).
    Drawn on the host's overlay canvas (2D, CSS pixels, above the path-traced canvas); it never touches the path tracer.
    Picking ray-marches the exact CPU twin of the ring SDF (makeSDF, m7) through the same camera + lens as the shader.
    Pointer input arrives from the interaction section of engine.js (uiHover / uiClick / uiGizmo*).
@@ -122,7 +123,14 @@ function pickAt(x,y){
   return null;
 }
 
-/* ---- the band-width gumball (screen-space, anchored to the top edge of the selected part) ---- */
+/* ---- the gumball (screen-space, anchored to the top edge of the selected part) ----
+   Parts are centred on the ring's mid-plane, so moving the top edge by d mm changes the height by 2d: the value
+   below changes at that rate, so the edge follows the pointer. */
+const bandMM=()=>RING?st.shank/100*(RING.cap/RING.ppm):0;   /* exactly as the site works it out (shank% × letterHeight) */
+const GIZMO={
+  letters:{key:'width',name:'Letters',perMM:()=>2,step:0.5,min:4,max:12,mm:()=>st.width},
+  band:{key:'shank',name:'Band',perMM:()=>RING?200/(RING.cap/RING.ppm):10,step:5,min:15,max:100,mm:bandMM},
+};
 function gizmoGeom(C){
   const b=ui.sel&&partBox(ui.sel);if(!b)return null;
   const lc=worldToLocal(C.pos);let ac=Math.atan2(lc[0],lc[2]);if(ui.edit)ac+=0.3;   /* beside the caret while typing */
@@ -162,17 +170,18 @@ function uiPointerDown(pt){
   if(!ui.interactive)return null;
   const z=gizmoZone(pt);
   if(!z){if(ui.hover){ui.hover=null;emit('hover',{part:null});}canvas.style.cursor='';return null;}
-  return {zone:z,start:pt,width0:st.width,ppm:ui.gizmo.ppm,dir:ui.gizmo.dir.slice()};
+  const P=GIZMO[ui.sel];if(!P)return null;
+  return {zone:z,start:pt,P,v0:st[P.key],perMM:P.perMM(),ppm:ui.gizmo.ppm,dir:ui.gizmo.dir.slice()};
 }
-function setWidth(w){
-  w=Math.max(4,Math.min(12,Math.round(w*2)/2));if(w===st.width)return;
-  set({width:w});emit('params',{width:w});
+function setGizmoValue(P,v){
+  v=Math.max(P.min,Math.min(P.max,Math.round(v/P.step)*P.step));v=+v.toFixed(3);if(v===st[P.key])return;
+  set({[P.key]:v});emit('params',{[P.key]:v});
 }
 function uiGizmoDrag(pt,g){
   const along=(pt[0]-g.start[0])*g.dir[0]+(pt[1]-g.start[1])*g.dir[1];
-  g.dragging=true;setWidth(g.width0+along/g.ppm);
+  g.dragging=true;setGizmoValue(g.P,g.v0+along/g.ppm*g.perMM);
 }
-function uiGizmoUp(g,click){if(click&&!g.dragging&&g.zone!=='drag')setWidth(st.width+(g.zone==='up'?0.5:-0.5));}
+function uiGizmoUp(g,click){if(click&&!g.dragging&&g.zone!=='drag')setGizmoValue(g.P,st[g.P.key]+(g.zone==='up'?g.P.step:-g.P.step));}
 function uiClick(pt){
   if(!ui.interactive)return;
   const h=pickAt(pt[0],pt[1]);
@@ -225,11 +234,14 @@ function drawGizmo(c,g,dragging){
   for(const [w,col] of [[5,ui.style.halo],[1.6,ink]]){c.strokeStyle=col;c.lineWidth=w;c.beginPath();c.moveTo(g.s0[0],g.s0[1]);c.lineTo(g.s1[0],g.s1[1]);c.stroke();}
   for(const [tip,dir] of [[up,d],[dn,[-d[0],-d[1]]]]){arrowHead(c,tip,dir,11);c.fillStyle=ink;c.strokeStyle=ui.style.halo;c.lineWidth=2;c.stroke();c.fill();}
   c.beginPath();c.arc(mid[0],mid[1],4.5,0,TAU);c.fillStyle=ui.style.halo;c.fill();c.strokeStyle=ink;c.lineWidth=1.5;c.stroke();
-  if(hot){
-    const txt=`${st.width.toFixed(1)} mm`;c.font=ui.style.font;const tw=c.measureText(txt).width;
+  const P=GIZMO[ui.sel];
+  if(P){                                                              /* what it changes, always shown while selected */
+    const txt=`${P.name} ${P.mm().toFixed(1)} mm`;c.font=ui.style.font;const tw=c.measureText(txt).width;
     const px=-d[1],py=d[0],side=px>0?1:-1,cx=mid[0]+px*side*(16+tw/2+8),cy=mid[1]+py*side*16;
+    c.globalAlpha=hot?1:0.86;
     c.fillStyle=ui.style.labelBg;c.beginPath();c.roundRect(cx-tw/2-8,cy-11,tw+16,22,11);c.fill();
-    c.fillStyle=ui.style.label;c.textAlign='center';c.textBaseline='middle';c.fillText(txt,cx,cy+0.5);
+    c.fillStyle=hot?ui.style.accent:ui.style.label;c.textAlign='center';c.textBaseline='middle';c.fillText(txt,cx,cy+0.5);
+    c.globalAlpha=1;
   }
 }
 /* while typing on a lying ring, turn the camera (like a text field scrolling) when the caret moves out of view */

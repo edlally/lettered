@@ -124,15 +124,75 @@ function femSolve(M){
       u8[0]=x[2*n0];u8[1]=x[2*n0+1];u8[2]=x[2*n1];u8[3]=x[2*n1+1];u8[4]=x[2*n2];u8[5]=x[2*n2+1];u8[6]=x[2*n3];u8[7]=x[2*n3+1];
       for(let a=0;a<8;a++){let s=0;const o=a*8;for(let b=0;b<8;b++)s+=K0[o+b]*u8[b];s*=t;const n=en[4*q+(a>>1)];y[2*n+(a&1)]+=s;}}
     y[2*pinN]+=PEN*x[2*pinN];y[2*pinN+1]+=PEN*x[2*pinN+1];};
+  const dinv=new Float64Array(nd);for(let i=0;i<nd;i++)dinv[i]=diag[i]>0?1/diag[i]:0;
+  /* Two-level preconditioner. Jacobi alone needs thousands of CG steps here: the band's long, soft bending modes
+     barely shrink per step. So each step also solves the problem exactly on a grid ~CF times coarser (the Galerkin
+     projection P^T A P of this mesh, bilinear P, periodic around the ring), between damped-Jacobi sweeps.
+     The coarse matrix is factorised once (envelope Cholesky, nodes ordered around the ring so the band is narrow;
+     only the rows that close the loop are long). Symmetric smoothing keeps it a valid CG preconditioner. */
+  const CF=M.cf||4,two=CF>1&&ne>0;
+  const ncx=Math.max(8,Math.round(nx/CF)),ncz=Math.max(1,Math.round(nz/CF)),mz=ncz+1,ndc=2*ncx*mz;
+  const pi=new Int32Array(4*Nn),pw=new Float64Array(4*Nn);
+  for(let j=0;j<=nz;j++){const zc=j*ncz/nz,J0=Math.min(Math.floor(zc),ncz-1),tz=zc-J0;
+    for(let i=0;i<nx;i++){const xc=i*ncx/nx,fx=Math.floor(xc),I0=fx%ncx,tx=xc-fx,I1=(I0+1)%ncx,n=4*(j*nx+i);
+      pi[n]=I0*mz+J0;pw[n]=(1-tx)*(1-tz);pi[n+1]=I1*mz+J0;pw[n+1]=tx*(1-tz);
+      pi[n+2]=I0*mz+J0+1;pw[n+2]=(1-tx)*tz;pi[n+3]=I1*mz+J0+1;pw[n+3]=tx*tz;}}
+  let Lc=null,cst=null,cof=null,omega=0.6;
+  const rc=new Float64Array(two?ndc:0),qv=new Float64Array(nd),Aq=new Float64Array(nd);
+  if(two){
+    /* envelope: each coarse row starts at the lowest coarse node it shares an element with */
+    const sn=new Int32Array(ncx*mz);for(let c=0;c<sn.length;c++)sn[c]=c;
+    const U=new Int32Array(16),W=new Float64Array(64);let nU=0;
+    const gather=(qq)=>{nU=0;W.fill(0);
+      for(let a=0;a<4;a++){const n=en[4*qq+a];for(let m=0;m<4;m++){const w=pw[4*n+m];if(w<=1e-12)continue;const c=pi[4*n+m];
+        let u=0;while(u<nU&&U[u]!==c)u++;if(u===nU)U[nU++]=c;W[a*16+u]+=w;}}};
+    for(let qq=0;qq<ne;qq++){gather(qq);let mn=1<<30;for(let u=0;u<nU;u++)if(U[u]<mn)mn=U[u];for(let u=0;u<nU;u++)if(mn<sn[U[u]])sn[U[u]]=mn;}
+    cst=new Int32Array(ndc);cof=new Int32Array(ndc+1);
+    for(let r=0;r<ndc;r++){cst[r]=2*sn[r>>1];cof[r+1]=cof[r]+r-cst[r]+1;}
+    Lc=new Float64Array(cof[ndc]);
+    const at=(r,c)=>cof[r]+c-cst[r];
+    for(let qq=0;qq<ne;qq++){gather(qq);const t=et[qq];
+      for(let u=0;u<nU;u++)for(let v=0;v<nU;v++){const cu=U[u],cv=U[v];if(cv>cu)continue;
+        for(let k=0;k<2;k++)for(let l=0;l<2;l++){const r=2*cu+k,c=2*cv+l;if(c>r)continue;let s=0;
+          for(let a=0;a<4;a++){const wa=W[a*16+u];if(!wa)continue;const o=(2*a+k)*8+l;for(let b=0;b<4;b++){const wb=W[b*16+v];if(wb)s+=wa*wb*K0[o+2*b];}}
+          Lc[at(r,c)]+=t*s;}}}
+    for(let m=0;m<4;m++)for(let m2=0;m2<4;m2++){const cu=pi[4*pinN+m],cv=pi[4*pinN+m2];if(cv>cu)continue;const w=pw[4*pinN+m]*pw[4*pinN+m2];
+      if(w)for(let k=0;k<2;k++)Lc[at(2*cu+k,2*cv+k)]+=PEN*w;}
+    /* factorise in place; rows with nothing behind them (or pivots lost to a floating piece) are replaced by their diagonal */
+    for(let r=0;r<ndc;r++){const sr=cst[r],or=cof[r],d0=Lc[or+r-sr];
+      for(let c=sr;c<=r;c++){const sc=cst[c],oc=cof[c],k0=sr>sc?sr:sc;let s=Lc[or+c-sr];
+        for(let k=k0;k<c;k++)s-=Lc[or+k-sr]*Lc[oc+k-sc];
+        if(c<r)Lc[or+c-sr]=s/Lc[oc+c-sc];
+        else Lc[or+r-sr]=Math.sqrt(s>1e-9*d0?s:(d0>0?d0:1));}}
+    /* smoothing weight from the largest eigenvalue of D^-1 A (power iteration) */
+    for(let i=0;i<nd;i++)qv[i]=dinv[i]?Math.sin(i*12.9898)+1.5:0;let lam=1;
+    for(let k=0;k<12;k++){matvec(qv,Aq);let a=0,b=0;for(let i=0;i<nd;i++){const v=Aq[i]*dinv[i];a+=v*v;b+=qv[i]*qv[i];qv[i]=v;}lam=Math.sqrt(a/(b||1));
+      let mx=0;for(let i=0;i<nd;i++)if(Math.abs(qv[i])>mx)mx=Math.abs(qv[i]);if(mx>0)for(let i=0;i<nd;i++)qv[i]/=mx;}
+    omega=1.2/Math.max(lam,1e-9);
+  }
+  const coarseSolve=()=>{const L=Lc;
+    for(let r=0;r<ndc;r++){const sr=cst[r],or=cof[r];let s=rc[r];for(let k=sr;k<r;k++)s-=L[or+k-sr]*rc[k];rc[r]=s/L[or+r-sr];}
+    for(let r=ndc-1;r>=0;r--){const sr=cst[r],or=cof[r];const v=rc[r]/L[or+r-sr];rc[r]=v;for(let k=sr;k<r;k++)rc[k]-=L[or+k-sr]*v;}};
+  const precond=(r,z)=>{
+    if(!two){for(let i=0;i<nd;i++)z[i]=r[i]*dinv[i];return;}
+    for(let i=0;i<nd;i++)z[i]=omega*r[i]*dinv[i];                      /* pre-smooth */
+    matvec(z,Aq);rc.fill(0);
+    for(let n=0;n<Nn;n++){const rx=r[2*n]-Aq[2*n],ry=r[2*n+1]-Aq[2*n+1];if(rx===0&&ry===0)continue;
+      for(let m=0;m<4;m++){const w=pw[4*n+m];if(w){const c=2*pi[4*n+m];rc[c]+=w*rx;rc[c+1]+=w*ry;}}}
+    coarseSolve();                                                       /* coarse correction */
+    for(let n=0;n<Nn;n++){let ux=0,uy=0;for(let m=0;m<4;m++){const w=pw[4*n+m];if(w){const c=2*pi[4*n+m];ux+=w*rc[c];uy+=w*rc[c+1];}}
+      if(dinv[2*n]||dinv[2*n+1]){z[2*n]+=ux;z[2*n+1]+=uy;}}
+    matvec(z,Aq);for(let i=0;i<nd;i++)z[i]+=omega*(r[i]-Aq[i])*dinv[i];  /* post-smooth */
+  };
   const x=new Float64Array(nd),r=new Float64Array(nd),z=new Float64Array(nd),p=new Float64Array(nd),Ap=new Float64Array(nd);
   let fn=0;for(let i=0;i<nd;i++){r[i]=f[i];fn+=f[i]*f[i];}fn=Math.sqrt(fn)||1;
-  let rz=0;for(let i=0;i<nd;i++){z[i]=diag[i]>0?r[i]/diag[i]:0;p[i]=z[i];rz+=r[i]*z[i];}
+  precond(r,z);let rz=0;for(let i=0;i<nd;i++){p[i]=z[i];rz+=r[i]*z[i];}
   let it=0,rel=1;
   for(;it<maxIter;it++){
     matvec(p,Ap);let pAp=0;for(let i=0;i<nd;i++)pAp+=p[i]*Ap[i];if(!(pAp>0))break;
     const al=rz/pAp;let rn=0;for(let i=0;i<nd;i++){x[i]+=al*p[i];r[i]-=al*Ap[i];rn+=r[i]*r[i];}
     rel=Math.sqrt(rn)/fn;if(rel<tol)break;
-    let rz2=0;for(let i=0;i<nd;i++){z[i]=diag[i]>0?r[i]/diag[i]:0;rz2+=r[i]*z[i];}
+    precond(r,z);let rz2=0;for(let i=0;i<nd;i++)rz2+=r[i]*z[i];
     const be=rz2/rz;rz=rz2;for(let i=0;i<nd;i++)p[i]=z[i]+be*p[i];
   }
   /* stress recovery: von Mises at the 4 Gauss points (max) + centre hoop stress for the cut force */
@@ -178,14 +238,14 @@ function structureChanged(plan,cc){
   emit('structure',{mode:plan.mode,joints:J.length,weak:weak.length,bars:bars.length});
   RING.nComp=cc.comps;
   clearTimeout(FEM_STATE.timer);emit('analysis',{state:'busy'});
-  FEM_STATE.timer=setTimeout(runAnalysis,450);
+  FEM_STATE.timer=setTimeout(runAnalysis,30);    /* rebuilds are already debounced; the solve runs in a worker */
 }
 function runAnalysis(){
   if(!RING)return;const R=RING,job=++FEM_STATE.job;
   if(FEM_STATE.worker){FEM_STATE.worker.terminate();FEM_STATE.worker=null;}
   const grid=elementGrid(R);
   emit('volume',{mm3:grid.vol});
-  const msg={nx:grid.nx,nz:grid.nz,te:grid.te,maxIter:3500,tol:2e-6};
+  const msg={nx:grid.nx,nz:grid.nz,te:grid.te,maxIter:800,tol:2e-6,cf:3};   /* cf: coarse-grid factor of the two-level preconditioner */
   const done=(res)=>{if(job!==FEM_STATE.job)return;FEM_STATE.res=Object.assign({grid,R,job},res);FEM_STATE.busy=false;applyStress();};
   FEM_STATE.busy=true;
   let ran=false;

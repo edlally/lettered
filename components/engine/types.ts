@@ -6,6 +6,8 @@ export interface BBox { x0: number; y0: number; x1: number; y1: number }
 export interface RingInfo {
   ok: boolean; pieces: number; mode: 'plain' | 'shank' | 'cyc'; diameter: number; letterHeight: number;
   letterScale: number; repeats: number; widthScale: number; shank: number | null;
+  /** width of the plain back band (mm), when there is one */
+  bandWidth?: number | null;
 }
 export interface StructureInfo { mode: string; joints: number; weak: number; bars: number }
 export type AnalysisInfo =

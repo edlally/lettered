@@ -5,10 +5,6 @@ import type { RingDefinition } from './types';
    checkCatalog below reports drift in the browser console. */
 export const FONTS = [
   { id: 'archivo', label: 'Block' },
-  { id: 'anton', label: 'Tall' },
-  { id: 'poppins', label: 'Round' },
-  { id: 'serif', label: 'Serif' },
-  { id: 'mono', label: 'Slab' },
 ] as const;
 
 export const METALS = [
@@ -60,7 +56,7 @@ const stepped = ({ min, max, step }: { min: number; max: number; step: number })
 export const letteredSchema = z.strictObject({
   text: z.string().max(TEXT_MAX).regex(/^[A-Z0-9 &+\-#'/@$]*$/),
   repeat: z.boolean(),
-  font: z.enum(ids(FONTS)),
+  font: z.enum(ids(FONTS)).catch('archivo'), // links and bags from before Block became the only style still open
   gap: z.enum(ids(GAPS)),
   us: stepped(RANGES.us),
   width: stepped(RANGES.width),
@@ -114,9 +110,8 @@ export const lettered: RingDefinition<LetteredDesign> = {
       title: word ? `Lettered ring · “${word}”` : 'Lettered plain band',
       details: [
         label(METALS, d.metal) + (d.finish === 'polished' ? '' : `, ${label(FINISHES, d.finish).toLowerCase()}`),
-        `${label(FONTS, d.font)} lettering${d.repeat ? ', repeated' : ''}`,
         `US\u00a0${d.us} · Ø\u00a0${ringDiameter(d.us).toFixed(1)}\u00a0mm`,
-        `${d.width}\u00a0mm band · ${d.thick}\u00a0mm deep`,
+        `${d.width}\u00a0mm letters · ${d.thick}\u00a0mm deep${d.repeat ? ' · repeated' : ''}`,
       ],
     };
   },

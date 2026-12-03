@@ -4,10 +4,10 @@ INDEX_URL='file://'+_os.path.join(ROOT,'index.html')
 import sys,time,struct,json,numpy as np
 from playwright.sync_api import sync_playwright
 cases=[
- ('LOVE repeat/serif','LOVE',"L.st.repeat=true;L.st.font='serif'",'0.12'),
- ('BEST FRIEND tall','BEST FRIEND',"L.st.font='anton'",'0.12'),
- ('MR & MRS round','MR & MRS',"L.st.font='poppins'",'0.12'),
- ('67 slab size4','67',"L.st.font='mono';L.st.us=4;L.st.width=5",'0.12'),
+ ('LOVE repeat','LOVE',"L.st.repeat=true",'0.12'),
+ ('BEST FRIEND','BEST FRIEND',"",'0.12'),
+ ('MR & MRS narrow band','MR & MRS',"L.st.shank=20",'0.12'),
+ ('67 size4','67',"L.st.us=4;L.st.width=5",'0.12'),
  ('EST 2026 thin','EST 2026',"L.st.thick=1.2",'0.12'),
  ('A single','A',"",'0.12'),
 ]

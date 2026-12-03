@@ -12,3 +12,4 @@ generated/
 engines/*/index.html
 .env*.local
 artifact/
+__pycache__/

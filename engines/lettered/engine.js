@@ -10,13 +10,9 @@ let host={on:null},mounted=false;
 const emit=(type,data)=>{if(host.on)try{host.on(type,data);}catch(e){console.error(e);}};
 /* ---------------------------------------------------------------- fonts */
 const FONTS={
-  archivo:{label:'Block',b64:'__F_ARCHIVO__'},
-  anton:{label:'Tall',b64:'__F_ANTON__'},
-  poppins:{label:'Round',b64:'__F_POPPINS__'},
-  serif:{label:'Serif',b64:'__F_SERIF__'},
-  mono:{label:'Slab',b64:'__F_MONO__'}
+  archivo:{label:'Block',b64:'__F_ARCHIVO__'}
 };
-const FALL={archivo:'"Arial Black",Impact,sans-serif',anton:'Impact,"Arial Narrow",sans-serif',poppins:'"Trebuchet MS",Arial,sans-serif',serif:'Georgia,serif',mono:'"Courier New",monospace'};
+const FALL={archivo:'"Arial Black",Impact,sans-serif'};
 const fam=k=>`"RF-${k}",${FALL[k]}`;
 let fontsP=null;const fontsReady=()=>fontsP||(fontsP=loadFonts());
 async function loadFonts(){
@@ -231,6 +227,28 @@ function sdfChannel(mask,W,H,ppm){
     d/=ppm; out[i]=d>2?2:d<-2?-2:d;
   }
   return out;
+}
+/* The four distance fields are independent and cost ~85% of a rebuild, so they run in parallel in background
+   workers (kept for the engine's life) instead of blocking the page. Same code, so the result is identical;
+   if workers are unavailable they run here as before. */
+const SDFW={pool:null,ok:true,seq:0};
+function sdfPool(){
+  if(SDFW.pool||!SDFW.ok)return SDFW.pool;
+  try{
+    const src='const INF='+INF+';'+edt1d+';'+edt2d+';'+sdfChannel+
+      ';onmessage=e=>{const d=e.data,s=sdfChannel(d.mask,d.W,d.H,d.ppm);postMessage({id:d.id,s},s?[s.buffer]:[]);}';
+    const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
+    SDFW.pool=[0,1,2,3].map(()=>new Worker(url));
+  }catch(e){SDFW.ok=false;SDFW.pool=null;}
+  return SDFW.pool;
+}
+function sdfAll(masks,W,H,ppm){
+  const local=()=>masks.map(m=>sdfChannel(m,W,H,ppm)),pool=sdfPool();
+  if(!pool)return Promise.resolve(local());
+  return Promise.all(masks.map((m,c)=>new Promise((res,rej)=>{const w=pool[c],id=++SDFW.seq;
+    w.onmessage=e=>{if(e.data.id===id)res(e.data.s);};w.onerror=ev=>{ev.preventDefault&&ev.preventDefault();rej(ev);};
+    w.postMessage({id,mask:m,W,H,ppm});})))
+    .catch(()=>{SDFW.ok=false;if(SDFW.pool)SDFW.pool.forEach(w=>w.terminate());SDFW.pool=null;return local();});
 }
 /* ------------------------------------------------------------------- GL */
 const canvas=host.canvas;
@@ -538,7 +556,8 @@ async function rebuild(){
     const {masks,info}=rasterize(g,plan);
     const cc=countComponents(masks,g.Wpx,g.Hpx);
     const W=g.Wpx,H=g.Hpx; const data=new Float32Array(W*H*4).fill(2);
-    for(let c=0;c<4;c++){const s=sdfChannel(masks[c],W,H,g.ppm); if(s) for(let i=0;i<W*H;i++)data[i*4+c]=s[i];}
+    const fields=await sdfAll(masks,W,H,g.ppm); if(!alive){building=false;return;}
+    for(let c=0;c<4;c++){const s=fields[c]; if(s) for(let i=0;i<W*H;i++)data[i*4+c]=s[i];}
     RING={data,W,H,ppm:g.ppm,Hs:g.Hs,rmid:g.rmid,rin:g.rin,g,plan,joints:info.joints||[],cap:plan.cap,
       inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap)};
     gl.bindTexture(gl.TEXTURE_2D,sdfTex);
@@ -552,7 +571,8 @@ async function rebuild(){
     cam.ty=ringInfo.cy;
     const letters=plan.mode==='plain'?100:Math.round(plan.cap/(st.width*g.ppm)*100);
     emit('ring',{ok:cc.comps===1,pieces:cc.comps,mode:plan.mode,diameter:g.D,letterHeight:plan.cap/g.ppm,letterScale:letters,
-      repeats:plan.n||1,widthScale:plan.mode==='cyc'?plan.s:1,shank:plan.mode==='shank'?info.shankMM:null});
+      repeats:plan.n||1,widthScale:plan.mode==='cyc'?plan.s:1,shank:plan.mode==='shank'?info.shankMM:null,
+      bandWidth:plan.mode==='shank'?Math.max(6,Math.round(st.shank/100*plan.cap))/g.ppm:null});
     resetAccum();
     if(typeof structureChanged==='function')structureChanged(plan,cc);
   }catch(e){console.error(e);fatal('Could not build the ring: '+e.message,true);}
@@ -698,6 +718,7 @@ function dispose(){
   ac.abort();ro.disconnect();clearTimeout(rbTimer);clearTimeout(idleTimer);if(ui.hoverRaf)cancelAnimationFrame(ui.hoverRaf);
   if(ui.ctx){ui.ctx.setTransform(1,0,0,1,0,0);ui.ctx.clearRect(0,0,ui.overlay.width,ui.overlay.height);}canvas.style.cursor='';
   if(typeof FEM_STATE!=='undefined'){clearTimeout(FEM_STATE.timer);if(FEM_STATE.worker){FEM_STATE.worker.terminate();FEM_STATE.worker=null;}}
+  if(SDFW.pool){SDFW.pool.forEach(w=>w.terminate());SDFW.pool=null;}SDFW.ok=false;
   if(window.__lettered&&window.__lettered.api===api)delete window.__lettered;
   host={on:null};
 }

@@ -210,11 +210,16 @@ h1, h2, h3, p { margin: 0; }
 :root[data-tone='dark'] .toggle input:checked + .toggle-ui::after { background: #151413; }
 .toggle input:focus-visible + .toggle-ui { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-.stress { margin-top: 10px; padding: 12px; border-radius: 14px; background: var(--fill); }
 .legend i { display: block; height: 6px; border-radius: 6px; background: linear-gradient(90deg, #1b3a8a, #1f8fd0, #2bb36a, #ecd93a, #f08a2a, #cf1f22, #741065); }
 .legend div { display: flex; justify-content: space-between; margin: 5px 0 12px; font-size: 11px; color: var(--ink-3); }
 .verdict-good { color: var(--ink); }
 .verdict-weak, .verdict-broken { color: var(--warn); }
+.verdict-line { font-size: 13.5px; line-height: 1.45; margin-bottom: 4px; transition: opacity .25s; }
+.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; transition: opacity .25s; }
+.badge::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #2bb36a; }
+.badge.verdict-marginal::before { background: #e0a31f; }
+.badge.verdict-weak::before, .badge.verdict-broken::before { background: var(--warn); }
+.is-pending { opacity: .5; }
 
 .btn {
   height: 44px; padding: 0 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;

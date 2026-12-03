@@ -22,19 +22,21 @@ Open http://localhost:3000 and leave the terminal running. `npm run live` checks
 
 ## Going back to an earlier version
 
-Every version is a commit, and each milestone has a tag:
+Every version is a commit. Use the commit code to go back (the tags exist in the original working copy only; GitHub did not accept them):
 
-| Tag | What it is |
-|---|---|
-| `v0-original` | your original single-file upload |
-| `v1-nextjs` | the configurator wrapped in Next.js |
-| `v2-no-street` | street scene and cutscene removed |
-| `v3-shop` | the shop site: floating panel, guided steps, bag, checkout |
-| `v4-fisheye` | fisheye lens |
-| `v5-3d-editing` | editing the ring in 3D, textured floor |
-| `v6-guide-editing` | 3D editing from the first guided step |
+| Commit | Tag | What it is |
+|---|---|---|
+| `d131fcd` | `v0-original` | your original single-file upload |
+| `4236ec4` | `v1-nextjs` | the configurator wrapped in Next.js |
+| `eebdaa5` | `v2-no-street` | street scene and cutscene removed |
+| `7833d1b` | `v3-shop` | the shop site: floating panel, guided steps, bag, checkout |
+| `d0ce913` | `v4-fisheye` | fisheye lens |
+| `5191067` | `v5-3d-editing` | editing the ring in 3D, textured floor |
+| `3ff7316` | `v6-guide-editing` | 3D editing from the first guided step |
+| `b5163f5` | | UI overhaul: guide ending in a review, tabbed panel, view bar |
+| latest `main` | | Strength tab, faster stress preview, band-width gumball, Block lettering only |
 
-To look at an old version: stop the site (Ctrl+C), run `git switch --detach v4-fisheye` (any tag), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
+To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
 ## Run it
 

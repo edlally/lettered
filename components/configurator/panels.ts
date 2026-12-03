@@ -9,4 +9,4 @@ export const PANELS: Record<RingId, { Panel: ComponentType<PanelProps>; PartCard
 };
 
 /** Which panel section a part maps to (phones scroll the sheet there instead of showing the card). */
-export const PART_SECTION: Record<string, string> = { letters: 'lettering', band: 'fit' };
+export const PART_SECTION: Record<string, string> = { letters: 'word', band: 'proportions' };
