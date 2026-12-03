@@ -4,9 +4,9 @@ A shop where customers design a procedural ring, watch it change live, and buy i
 
 - **The page is the studio.** The path-traced ring fills the window; a frosted panel floats on the right (a bottom sheet on phones), with the logo slot and bag top right.
 - **Edit the ring itself.** Hover the lettering or the back band to see it outlined; click the letters and type straight onto the ring; click a part for its options (the card glides to wherever it doesn't cover the ring); drag the up/down arrows to change the band width or a connector's height.
-- **Connectors.** *Add connector* (on the Lettering card, or Strength › Supports) shows two dashed lines where a bar would land between two letters; click to place it, drag its arrows to move it up or down, press Delete to remove it. Bars are at least 1.3 mm thick.
+- **Bars and connectors.** Thin joints get a bar inside the ring automatically (the back band counts as a letter for this). Hover any bar, click it and choose *Remove* (or press Delete); Strength › Supports lists removed bars with *Restore*. *Add connector* (on the Lettering card, or Strength › Supports) only works in an open gap, where the two letters don't already hold together by their shape or through a bar: it shows two dashed lines where the bar would land, a click places it, its arrows move it up or down, and Delete removes it. One connector per gap. Every bar is at least 1.3 mm thick.
 - **Guided first.** The ring is shown on its own, then the panel walks through word → metal → review, then opens every option in three tabs: Design (word, metal), Strength (stress colours under a chosen force, supports, connectors, proportions), Studio (surface, pose, light, share link, STL).
-- **Camera.** The lens focuses by itself, like a real camera: zooming blurs and then sharpens, and after a big zoom out it sometimes overshoots and settles back.
+- **Camera.** Focus is always on the ring, with no lag. Zooming and the card's slide are short, so the render starts sharpening again quickly; the fisheye switch still morphs smoothly.
 - **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The ring size is picked under each ring in the bag (UK sizes, with EU and US alongside); checkout waits until every ring has one. The server re-validates and re-prices every design before payment.
 
 ## See it live on your computer (one-time setup)
@@ -37,7 +37,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `3ff7316` | `v6-guide-editing` | 3D editing from the first guided step |
 | `b5163f5` | | UI overhaul: guide ending in a review, tabbed panel, view bar |
 | `82b24db` | | Strength tab, faster stress preview, band-width gumball, Block lettering only |
-| latest `main` | | connectors, UK sizes in the bag, autofocus, part card keeps clear of the ring (HDRI lighting was added and then removed at the owner's request) |
+| `b8dd3ac` | | connectors, UK sizes in the bag, autofocus, part card keeps clear of the ring (HDRI lighting was added and then removed at the owner's request) |
+| latest `main` | | instant focus, quicker zoom, connectors only in open gaps, removable automatic bars, the band treated like a letter for bars |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 

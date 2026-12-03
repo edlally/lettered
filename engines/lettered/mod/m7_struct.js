@@ -17,13 +17,18 @@ function glyphRuns(rec){
 /* Bar cross-section: never under 1.3 mm either way (castability), a little taller for large letters.
    The radial depth is barT() (engine.js); the height along the finger is hbMM. */
 function barDims(ppm,capMM){const hbMM=Math.max(1.3,Math.min(1.6,0.13*capMM));return {ppm,hbMM,hbPx:Math.max(3,Math.round(hbMM*ppm)),anchPx:0.55*ppm};}
-function analyseJoints(g,plan,inst,W){
+/* band: in a word with a plain back band, the band as one more piece (same rows as the letters). It is judged like a
+   letter: the joints last letter -> band and band -> first letter get the same weak test and automatic bars. Its contact
+   can never be longer than the band is wide, so for the band the weak limit is also capped at 0.6 x its width. */
+function analyseJoints(g,plan,inst,W,band){
   const out=[];if(plan.mode==='plain'||inst.length<1)return out;
-  const ppm=g.ppm,capPx=plan.cap,capMM=capPx/ppm;
+  const ppm=g.ppm,capPx=plan.cap,capMM=capPx/ppm,wrapFirst=()=>Object.assign({},inst[0],{X:inst[0].X+W});
   const pairs=[];for(let i=0;i<inst.length-1;i++)pairs.push([inst[i],inst[i+1]]);
-  if(plan.mode==='cyc')pairs.push([inst[inst.length-1],Object.assign({},inst[0],{X:inst[0].X+W})]);
+  if(plan.mode==='cyc')pairs.push([inst[inst.length-1],wrapFirst()]);
+  if(band&&plan.mode==='shank'){pairs.push([inst[inst.length-1],band]);pairs.push([band,wrapFirst()]);}
   const {hbPx,anchPx}=barDims(ppm,capMM);
   for(const [A,B] of pairs){
+    const isBand=A===band||B===band,weakMM=isBand?Math.min(0.34*capMM,0.6*band.hS/ppm):0.34*capMM;
     glyphRuns(A.rec);glyphRuns(B.rec);
     const h=A.rec.h,xa=new Float32Array(h),xb=new Float32Array(h),ra=new Float32Array(h),rb=new Float32Array(h),ok=new Uint8Array(h);
     for(let r=0;r<h;r++){const la=A.rec.right[r],lb=B.rec.left[r];if(la<0||lb<0)continue;ok[r]=1;
@@ -34,9 +39,9 @@ function analyseJoints(g,plan,inst,W){
     /* vertical seam: the mid-line of every contiguous run of rows where the two glyphs are fused */
     const seam=[],minRun=Math.max(3,Math.round(0.9*ppm)),ext=0.2*ppm;let run=null;
     const flush=()=>{if(run&&run.length>=minRun){const a=run[0],b=run[run.length-1];seam.push([[a[0],a[1]-ext],...run,[b[0],b[1]+ext]]);}run=null;};
-    for(let r=0;r<h;r++){if(ok[r]&&xb[r]-xa[r]<=0.75){(run||(run=[])).push([(xa[r]+xb[r])/2,A.Y+r+0.5]);}else flush();}flush();
-    const jt={seam:seam.length?seam:null,a:A.rec.ch,b:B.rec.ch,x:cnt?xs/cnt:(B.X+B.rec.minL*B.s),contactMM,weak:contactMM<0.34*capMM,bar:null,barMM:0,
-      rows:{xa,xb,ra,rb,ok,h,Y:A.Y}};
+    if(!isBand)for(let r=0;r<h;r++){if(ok[r]&&xb[r]-xa[r]<=0.75){(run||(run=[])).push([(xa[r]+xb[r])/2,A.Y+r+0.5]);}else flush();}flush();
+    const jt={seam:seam.length?seam:null,a:A.rec.ch,b:B.rec.ch,band:isBand,x:cnt?xs/cnt:(B.X+B.rec.minL*B.s),contactMM,weak:contactMM<weakMM,
+      bar:null,barMM:0,barOn:false,connOn:false,rows:{xa,xb,ra,rb,ok,h,Y:A.Y}};
     if(jt.weak){
       const tryBand=(minMeat,aMax)=>{let best=null;
         for(let s0=0;s0+hbPx<h;s0++){
@@ -57,12 +62,14 @@ function analyseJoints(g,plan,inst,W){
 }
 
 /* ---------------------------------------------------------------- connectors (bars the customer places)
-   st.conns = [{k, y}]: k = which gap in the word (0 = between the 1st and 2nd letter; with a repeated word, the same gap
-   in every repeat), y = height of the bar's centre in mm from the ring's mid-plane (+ = towards the top edge).
+   st.conns = [{k, y}]: k = which gap (0 = between the 1st and 2nd letter; in a word with a back band, gap m-1 is last
+   letter -> band and gap m is band -> first letter; with a repeated word, the same gap in every repeat), y = height of the
+   bar's centre in mm from the ring's mid-plane (+ = towards the top edge).
    A connector is drawn like an automatic bar (mask channel 2, inset from the inside, barT() deep), so the renderer,
-   stress analysis, STL and price all include it. It is only placed where it is needed (the two letters are not
-   already joined across its rows) and fits (both letters have material to anchor to, span ≤ the letter height);
-   a requested height that doesn't fit slides to the nearest one that does. */
+   stress analysis, STL and price all include it. A gap takes a connector only while it is open: the two pieces are not
+   joined by their own shape (the joint is weak) and no automatic bar closes it. One connector per gap. A connector also
+   has to fit (both pieces have material to anchor to, span <= the letter height); a requested height that doesn't fit
+   slides to the nearest one that does. */
 function connFit(jt,s0,d,capPx){
   const R=jt.rows;if(!R||s0<0||s0+d.hbPx>R.h)return null;
   let xl=1e9,xr=-1e9,aM=1e9,bM=1e9,gMax=-1e9;
@@ -74,29 +81,66 @@ function connFit(jt,s0,d,capPx){
 }
 function connNearest(jt,s0,d,capPx){const h=jt.rows?jt.rows.h:0;
   for(let o=0;o<=h;o++){if(connFit(jt,s0-o,d,capPx))return s0-o;if(o&&connFit(jt,s0+o,d,capPx))return s0+o;}return -1;}
-/* which joints a connector k lands on: one in a word with a back band, the same gap in every repeat otherwise */
+/* which joints gap k is: one in a word with a back band, the same gap in every repeat otherwise */
 function connJoints(R,k){const J=R.joints||[];if(!(k>=0))return [];
   if(R.plan.mode==='cyc'){const m=R.plan.pieces.length;if(k>=m)return [];const o=[];for(let i=k;i<J.length;i+=m)o.push(i);return o;}
   return k<J.length?[k]:[];}
+const jointGap=(R,ji)=>R.plan.mode==='cyc'?ji%R.plan.pieces.length:ji;
 const connGapCount=R=>R.plan.mode==='plain'?0:R.plan.mode==='cyc'?Math.min(R.plan.pieces.length,(R.joints||[]).length):(R.joints||[]).length;
 const connRowY=(R,row)=>(R.H/2-row)/R.ppm;                         /* strip row -> mm from the mid-plane */
-/* place every connector into the bar mask; returns what was placed, for the ring event, picking and the overlay */
+/* a removed automatic bar is remembered as gap + the two pieces it joined ("3EV"; the band is "~"), so editing the word
+   never silently takes away a bar at a joint the customer has not seen */
+const pieceKey=c=>c==='band'?'~':String(c||' ').slice(0,1);
+const barKey=(R,ji)=>{const jt=R.joints[ji];return jointGap(R,ji)+pieceKey(jt.a)+pieceKey(jt.b);};
+/* is this joint closed without a connector: joined by the shape, or by an automatic bar that is drawn */
+const autoBarWanted=(R,ji,off)=>{const jt=R.joints[ji];return !!(st.bars&&jt.weak&&jt.bar&&!off.has(barKey(R,ji)));};
+/* place every connector into the bar mask; returns what was placed, for the ring event, picking and the overlay.
+   A connector takes the place of the automatic bar at its gap (bars switched back on, a bar restored, the word edited).
+   why (when not placed): 'joined' = the pieces are already joined there, 'twice' = an earlier connector has the gap,
+   'room' = no height fits */
 function placeConns(R,ctx){
-  const out=[],d=R.barD,capPx=R.plan.cap,W=R.W;
+  const out=[],d=R.barD,capPx=R.plan.cap,W=R.W,taken=new Set();
   (st.conns||[]).forEach(c=>{
-    const info={k:c.k,y:c.y,ok:false,a:null,b:null,rects:[]};
-    for(const ji of connJoints(R,c.k)){const jt=R.joints[ji];if(!jt.rows)continue;
+    const js=connJoints(R,c.k),j0=js.length?R.joints[js[0]]:null;
+    const info={k:c.k,y:c.y,ok:false,a:j0?j0.a:null,b:j0?j0.b:null,rects:[],why:null};
+    if(!j0)info.why='room';
+    else if(taken.has(c.k))info.why='twice';
+    else if(!js.some(ji=>R.joints[ji].weak))info.why='joined';
+    else for(const ji of js){const jt=R.joints[ji];if(!jt.rows||!jt.weak)continue;
       const want=Math.round(R.H/2-c.y*R.ppm-jt.rows.Y-d.hbPx/2),s0=connNearest(jt,want,d,capPx);if(s0<0)continue;
       const rc=connFit(jt,s0,d,capPx);ctx.fillStyle='#fff';for(const o of [-W,0,W])ctx.fillRect(rc.x0+o,rc.y0,rc.x1-rc.x0,rc.y1-rc.y0);
-      if(!info.ok){info.ok=true;info.y=+connRowY(R,rc.y0+d.hbPx/2).toFixed(2);info.a=jt.a;info.b=jt.b;}
+      jt.connOn=true;
+      if(!info.ok){info.ok=true;info.y=+connRowY(R,rc.y0+d.hbPx/2).toFixed(2);}
       info.rects.push(Object.assign({ji},rc));}
+    if(info.ok)taken.add(c.k);else if(!info.why)info.why='room';
     out.push(info);});
   return out;
 }
-/* how many gaps in the word could take a connector */
-function connSpots(R){let n=0;const d=R.barD;
-  for(let k=0;k<connGapCount(R);k++){const jt=R.joints[k];if(!jt.rows)continue;let ok=false;
-    for(let s0=0;s0+d.hbPx<=jt.rows.h&&!ok;s0++)if(connFit(jt,s0,d,R.plan.cap))ok=true;if(ok)n++;}
+function connCanFit(R,ji){const jt=R.joints[ji],d=R.barD;if(!jt.rows)return false;
+  for(let s0=0;s0+d.hbPx<=jt.rows.h;s0++)if(connFit(jt,s0,d,R.plan.cap))return true;return false;}
+/* the automatic bars that are drawn: weak joints with a bar that fits, not removed by the customer, no connector there.
+   (Called after placeConns: a connector takes the place of the automatic bar at its gap.) */
+function placeAutoBars(R,ctx){
+  const out=[],off=new Set(st.noBars||[]);if(R.plan.mode==='plain')return out;
+  R.joints.forEach((jt,ji)=>{jt.barOn=false;
+    if(!autoBarWanted(R,ji,off)||jt.connOn)return;
+    jt.barOn=true;ctx.fillStyle='#fff';for(const o of [-R.W,0,R.W])ctx.fillRect(jt.bar.x0+o,jt.bar.y0,jt.bar.x1-jt.bar.x0,jt.bar.y1-jt.bar.y0);
+    out.push({k:jointGap(R,ji),ji,key:barKey(R,ji),a:jt.a,b:jt.b,rect:jt.bar});});
+  return out;
+}
+/* every gap where an automatic bar is possible, once per gap: on (drawn), removed (st.noBars), conn (a connector took
+   its place). The page lists the removed ones with a way to put them back. */
+function barList(R){
+  const out=[],seen=new Set(),off=new Set(st.noBars||[]);if(!st.bars)return out;
+  R.joints.forEach((jt,ji)=>{if(!jt.weak||!jt.bar)return;const k=jointGap(R,ji);if(seen.has(k))return;seen.add(k);
+    const key=barKey(R,ji);out.push({k,key,a:jt.a,b:jt.b,on:!!jt.barOn,removed:off.has(key),conn:!!jt.connOn});});
+  return out;
+}
+/* gap ji is open for a connector: weak, no automatic bar drawn, no connector yet */
+const gapOpen=(R,ji)=>{const jt=R.joints[ji];return !!(jt&&jt.weak&&!jt.barOn&&!jt.connOn);};
+/* how many gaps in the word could take a connector now */
+function connSpots(R){let n=0;
+  for(let k=0;k<connGapCount(R);k++)if(gapOpen(R,k)&&connCanFit(R,k))n++;
   return n;
 }
 
@@ -282,7 +326,7 @@ function elementGrid(R){
   return {nx,nz,hh,hz,te,active,vol};
 }
 function structureChanged(plan,cc){
-  const J=RING.joints,weak=J.filter(j=>j.weak),bars=st.bars?J.filter(j=>j.bar):[];
+  const J=RING.joints,weak=J.filter(j=>j.weak),bars=J.filter(j=>j.barOn);
   emit('structure',{mode:plan.mode,joints:J.length,weak:weak.length,bars:bars.length});
   RING.nComp=cc.comps;
   clearTimeout(FEM_STATE.timer);emit('analysis',{state:'busy'});
@@ -335,10 +379,10 @@ function applyStress(){
     j.util=pk;if(!worst||pk>worst.util)worst=j;}
   RING.analysis={peakU,medU,broken,sNom,F:st.load,sf:sfv0};RING.utilField=util;RING.utilGrid={nx:grid.nx,nz:grid.nz,te:grid.te};
   const sfv=peakU>0?1/peakU:Infinity;
-  const nBars=st.bars?R.joints.filter(j=>j.bar).length:0,nWeak=R.joints.filter(j=>j.weak&&!(st.bars&&j.bar)).length;
+  const nBars=R.joints.filter(j=>j.barOn).length,nWeak=R.joints.filter(j=>j.weak&&!j.barOn&&!j.connOn).length;
   emit('analysis',{state:'done',verdict:broken?'broken':sfv>=1.5?'good':sfv>=1?'marginal':'weak',broken,safety:sfv,
     peakMPa:Math.round(peakU*mt.yld),load:st.load,yieldMPa:mt.yld,bars:nBars,weakUnreinforced:nWeak,
-    worst:worst&&R.joints.length?{a:worst.a,b:worst.b,mpa:Math.round(worst.util*mt.yld),bar:!!(worst.bar&&st.bars)}:null});
+    worst:worst&&R.joints.length?{a:worst.a,b:worst.b,mpa:Math.round(worst.util*mt.yld),bar:!!(worst.barOn||worst.connOn)}:null});
   if(st.heat)resetAccum();                       /* the stress texture is only visible with the heat map on */
 }
 

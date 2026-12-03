@@ -27,7 +27,7 @@ async function loadFonts(){
 /* ---------------------------------------------------------------- state */
 const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,
   metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,turn:false,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
-  conns:[]};
+  conns:[],noBars:[]};
 /* UK (BS 6820) ring sizes: A = 0, B = 1, ... in half-size steps; inside circumference 37.5 mm + 1.25 mm a size */
 const ukDiameter=k=>(37.5+1.25*k)/Math.PI;
 const usToUk=us=>Math.round(((11.63+0.8128*us)*Math.PI-37.5)/1.25*2)/2;
@@ -145,7 +145,7 @@ function rasterize(g,plan){
   const cap=plan.cap, baseRow=H/2+cap/2;
   const inst=[];
   const draw=(rec,X,ch,s)=>{const Y=baseRow-rec.bl; for(const o of [-W,0,W]) cx[ch].drawImage(rec.canvas,X+o,Y,rec.w*s,rec.h); inst.push({rec,X,s,Y});};
-  let info={};
+  let info={},band=null;
   const ov=Math.max(OVPX,0.006*cap);
   if(plan.mode==='plain'){
     cx[3].fillStyle='#fff'; cx[3].fillRect(0,H/2-cap/2,W,cap);
@@ -164,6 +164,10 @@ function rasterize(g,plan){
     cx[3].fillStyle='#fff';
     for(const o of [-W,0,W]) cx[3].fillRect(shift+S0+o,r0,Math.max(1,E-S0),hS);
     info.shankMM=(E-S0)/g.ppm;
+    /* the band as a piece of its own (same frame as the letters), so its joints are judged like letter joints */
+    const bw=Math.max(1,Math.ceil(E-S0)),bc=document.createElement('canvas');bc.width=bw;bc.height=first.h;
+    const bctx=bc.getContext('2d',{willReadFrequently:true});bctx.fillStyle='#fff';bctx.fillRect(0,Math.round(r0-off),bw,hS);
+    band={rec:profile({canvas:bc,ctx:bctx,w:bw,h:first.h,bl:first.bl,ch:'band'}),X:shift+S0,s:1,Y:off,hS};
   } else {
     const {pieces,xs,n,s,P}=plan, m=pieces.length, Ntot=n*m;
     const shift=W/2-((plan.inkMin+plan.inkMax)/2)*s;
@@ -171,10 +175,10 @@ function rasterize(g,plan){
       draw(pieces[i],shift+(xs[i]+k*P)*s,0,s);
     }
   }
-  info.joints=analyseJoints(g,plan,inst,W);info.inst=inst;
-  {const R0={W,H,ppm:g.ppm,plan,joints:info.joints,barD:barDims(g.ppm,cap/g.ppm)};info.conns=placeConns(R0,cx[2]);info.connSpots=connSpots(R0);info.barD=R0.barD;}
-  if(st.bars&&plan.mode!=='plain'){cx[2].fillStyle='#fff';
-    for(const j of info.joints) if(j.bar) for(const o of [-W,0,W]) cx[2].fillRect(j.bar.x0+o,j.bar.y0,j.bar.x1-j.bar.x0,j.bar.y1-j.bar.y0);}
+  info.joints=analyseJoints(g,plan,inst,W,band);info.inst=inst;
+  /* bars (mask channel 2): the customer's connectors first, then the automatic bars at the gaps still open */
+  {const R0={W,H,ppm:g.ppm,plan,joints:info.joints,barD:barDims(g.ppm,cap/g.ppm)};
+    info.conns=placeConns(R0,cx[2]);info.autoBars=placeAutoBars(R0,cx[2]);info.connSpots=connSpots(R0);info.bars=barList(R0);info.barD=R0.barD;}
   if(st.bevel&&plan.mode!=='plain'){const c1=cx[1];c1.strokeStyle='#fff';c1.lineWidth=2;c1.lineCap='round';c1.lineJoin='round';
     for(const j of info.joints)if(j.seam)for(const run of j.seam)for(const o of [-W,0,W]){c1.beginPath();run.forEach((q,i)=>i?c1.lineTo(q[0]+o,q[1]):c1.moveTo(q[0]+o,q[1]));c1.stroke();}}
   const masks=cx.map(c=>{const d=c.getImageData(0,0,W,H).data;const mk=new Uint8Array(W*H);for(let i=0,j=3;i<W*H;i++,j+=4)mk[i]=d[j]>=128?1:0;return mk;});
@@ -533,7 +537,7 @@ function fishHome(){const g=fishGeom();
   const al=2*Math.asin(Math.min(0.99,rt/(2*g.f)));
   return Math.max(minDist(),ringBound()/Math.sin(al));}
 function defaultView(smoothReset){
-  cam.az=0; cam.el=st.pose==='lying'?0.52:0.75; const dd=homeDist();cam.dgoal=dd;if(!smoothReset){cam.dist=dd;snapFocus();}
+  cam.az=0; cam.el=st.pose==='lying'?0.52:0.75; const dd=homeDist();cam.dgoal=dd;if(!smoothReset)cam.dist=dd;
   cam.ty=ringInfo.cy; resetAccum();
 }
 /* orbit camera about the ring centre (mm): pos, forward, right, up */
@@ -544,19 +548,8 @@ function getCamera(){
   return {pos,f,r,u};
 }
 function resetAccum(){count=0;}
-/* ---- autofocus: the lens focuses on the ring's centre the way a real camera does: the focus distance follows the camera
-   on a spring, so zooming blurs and then sharpens. After a big zoom out it sometimes hunts: overshoots and settles back. */
-const af={f:90,v:0,g0:0,gT:-1e9,rolled:true,hunt:false};
-function zoomGesture(){const t=performance.now();if(t-af.gT>450){af.g0=cam.dist;af.rolled=false;}af.gT=t;}
-function snapFocus(){af.f=cam.dist;af.v=0;af.hunt=false;}
-function stepFocus(dt){
-  const t=cam.dist,f0=af.f,now=performance.now();
-  if(!af.rolled&&cam.dgoal/af.g0>1.5){af.rolled=true;af.hunt=Math.random()<0.55;}
-  const w=af.hunt?8:12,z=af.hunt?0.3:1,n=Math.max(1,Math.ceil(dt/0.006)),h=dt/n;
-  for(let i=0;i<n;i++){af.v+=(w*w*(t-af.f)-2*z*w*af.v)*h;af.f+=af.v*h;}
-  if(Math.abs(t-af.f)<4e-4*t&&Math.abs(af.v)<0.01*t&&now-af.gT>300)snapFocus();
-  if(Math.abs(af.f-f0)>1e-4*t){resetAccum();bump();}
-}
+/* focus: the lens is always focused on the ring's centre (the camera distance), with no lag. A fixed aperture keeps a
+   shallow depth of field. */
 function sizeTargets(){
   const cw=canvas.clientWidth, ch=canvas.clientHeight;
   const dpr=Math.min(window.devicePixelRatio||1,1.5);
@@ -579,7 +572,8 @@ async function rebuild(){
     const fields=await sdfAll(masks,W,H,g.ppm); if(!alive){building=false;return;}
     for(let c=0;c<4;c++){const s=fields[c]; if(s) for(let i=0;i<W*H;i++)data[i*4+c]=s[i];}
     RING={data,W,H,ppm:g.ppm,Hs:g.Hs,rmid:g.rmid,rin:g.rin,g,plan,joints:info.joints||[],cap:plan.cap,
-      inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap),conns:info.conns||[],barD:info.barD,connSpots:info.connSpots||0};
+      inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap),conns:info.conns||[],autoBars:info.autoBars||[],bars:info.bars||[],
+      barD:info.barD,connSpots:info.connSpots||0};
     gl.bindTexture(gl.TEXTURE_2D,sdfTex);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,W,H,0,gl.RGBA,gl.FLOAT,data);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -593,7 +587,8 @@ async function rebuild(){
     emit('ring',{ok:cc.comps===1,pieces:cc.comps,mode:plan.mode,diameter:g.D,letterHeight:plan.cap/g.ppm,letterScale:letters,
       repeats:plan.n||1,widthScale:plan.mode==='cyc'?plan.s:1,shank:plan.mode==='shank'?info.shankMM:null,
       bandWidth:plan.mode==='shank'?Math.max(6,Math.round(st.shank/100*plan.cap))/g.ppm:null,
-      conns:(info.conns||[]).map(c=>({k:c.k,y:c.y,ok:c.ok,a:c.a,b:c.b})),connSpots:info.connSpots||0});
+      conns:(info.conns||[]).map(c=>({k:c.k,y:c.y,ok:c.ok,a:c.a,b:c.b,why:c.why})),connSpots:info.connSpots||0,
+      bars:(info.bars||[]).map(b=>({k:b.k,key:b.key,a:b.a,b:b.b,on:b.on,removed:b.removed,conn:b.conn}))});
     resetAccum();
     if(typeof structureChanged==='function')structureChanged(plan,cc);
   }catch(e){console.error(e);fatal('Could not build the ring: '+e.message,true);}
@@ -615,7 +610,7 @@ function renderPass(){
   gl.uniform2f(P.uRes,rw,rh);gl.uniform1f(P.uCount,count);gl.uniform1ui(P.uSeed,(count*2654435761+((Math.random()*4294967295)>>>0))>>>0);
   gl.uniform1i(P.uMaxB,(draft||st.turn)?5:7);
   setU(P,'uCam',pos);setU(P,'uRight',r);setU(P,'uUp',up);setU(P,'uFwd',f);
-  setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',Math.max(1,af.f));
+  setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',Math.max(1,cam.dist));
   if(fishMix>0){const g=fishGeom();setU(P,'uFishF',g.f);setU(P,'uFishEdge',g.edge);setU(P,'uAperture',st.dof*(cam.dist/90)*lerp(1,g.f*Math.tan(0.2),fishMix));}
   else setU(P,'uAperture',st.dof*(cam.dist/90));
   setU(P,'uFishMix',fishMix);setU(P,'uFogD',fishMix>0?lerp(650,240,fishMix):650);   /* fisheye: floor melts into the backdrop sooner, like a studio sweep */
@@ -638,10 +633,11 @@ function frame(now){
   const dt=Math.min(0.05,(now-last)/1000);last=now;
   drawOverlay(now,!!(down&&down.gizmo&&down.gizmo.dragging));stepCaretFollow(dt);
   if(building||!targets[0])return;
-  const prevD=cam.dist;cam.dist=Math.exp(lerp(Math.log(cam.dist),Math.log(cam.dgoal),1-Math.exp(-dt*8)));
-  if(Math.abs(Math.log(cam.dist/prevD))>1e-4)resetAccum();
-  if(Math.abs(Math.log(cam.dgoal/cam.dist))>0.004)bump();
-  stepFocus(dt);
+  /* zoom: a short ease (most of it within about 0.15 s) that lands exactly on the goal, so the frame starts settling at once */
+  if(cam.dist!==cam.dgoal){
+    cam.dist=Math.abs(Math.log(cam.dgoal/cam.dist))<0.004?cam.dgoal:Math.exp(lerp(Math.log(cam.dist),Math.log(cam.dgoal),1-Math.exp(-dt*24)));
+    resetAccum();bump();
+  }
   if(st.turn&&!interacting){cam.az+=dt*0.35;resetAccum();}
   const fishGoal=st.lens==='fisheye'?1:0;
   if(fishMix!==fishGoal){fishMix+=(fishGoal-fishMix)*(1-Math.exp(-dt*5));if(Math.abs(fishGoal-fishMix)<1e-3)fishMix=fishGoal;resetAccum();bump();}
@@ -670,7 +666,7 @@ canvas.addEventListener('pointermove',e=>{
   if(ptrs.size===1&&down&&down.gizmo){if(down.moved)uiGizmoDrag(cssPt(e),down.gizmo);ptrs.set(e.pointerId,[e.clientX,e.clientY]);return;}
   if(ptrs.size===1&&(!down||down.moved)){cam.az-=(e.clientX-p[0])*0.006;cam.el=Math.min(1.5,Math.max(0.03,cam.el+(e.clientY-p[1])*0.005));bump();}
   ptrs.set(e.pointerId,[e.clientX,e.clientY]);
-  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);zoomGesture();cam.dist=cam.dgoal=Math.min(maxDist(),Math.max(minDist(),dist0*pinch0/Math.max(d,1)));userZoomed=true;bump();}
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);cam.dist=cam.dgoal=Math.min(maxDist(),Math.max(minDist(),dist0*pinch0/Math.max(d,1)));userZoomed=true;bump();}
 },on);
 const endp=e=>{
   const d=down,click=!!d&&!d.moved&&ptrs.size===1&&e.type==='pointerup';ptrs.delete(e.pointerId);down=null;
@@ -680,7 +676,7 @@ const endp=e=>{
 };
 canvas.addEventListener('pointerup',endp,on);canvas.addEventListener('pointercancel',endp,on);
 canvas.addEventListener('pointerleave',()=>{if(!ptrs.size&&ui.hover){ui.hover=null;ui.gizmoHot=null;emit('hover',{part:null});setCursor();}},on);
-canvas.addEventListener('wheel',e=>{e.preventDefault();zoomGesture();const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(maxDist(),Math.max(minDist(),cam.dgoal*Math.exp(dy*0.0017)));userZoomed=true;bump();emit('interact',{kind:'zoom'});},{passive:false,signal:ac.signal});
+canvas.addEventListener('wheel',e=>{e.preventDefault();const dy=e.deltaY*(e.deltaMode===1?33:1)*(e.ctrlKey?2.2:1);cam.dgoal=Math.min(maxDist(),Math.max(minDist(),cam.dgoal*Math.exp(dy*0.0017)));userZoomed=true;bump();emit('interact',{kind:'zoom'});},{passive:false,signal:ac.signal});
 const ro=new ResizeObserver(()=>{rw=0;sizeTargets();if(!userZoomed&&RING)cam.dgoal=homeDist();});ro.observe(canvas);
 
 /* ---------------------------------------------------------------------- API */
@@ -691,6 +687,8 @@ const cleanText=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9 &+\-#\/@
 /* connectors: at most 8, each {k: gap index, y: mm from the mid-plane} */
 const cleanConns=v=>Array.isArray(v)?v.slice(0,8).filter(c=>c&&Number.isInteger(+c.k)&&+c.k>=0&&+c.k<64&&Number.isFinite(+c.y))
   .map(c=>({k:+c.k,y:Math.max(-8,Math.min(8,Math.round(+c.y*100)/100))})):null;
+/* removed automatic bars: gap + the two pieces it joined ("3EV", "6R~"), at most 8 */
+const cleanNoBars=v=>Array.isArray(v)?[...new Set(v.filter(x=>typeof x==='string'&&/^\d{1,2}[A-Z0-9 &+\-#\/@$~]{2}$/.test(x)))].slice(0,8):null;
 const snap=(v,[lo,hi,stp])=>{v=Math.min(hi,Math.max(lo,+v));return +(Math.round((v-lo)/stp)*stp+lo).toFixed(4);};
 /* write a patch into st; returns what has to happen next (geometry delay, pose change, …) */
 function applyPatch(patch){
@@ -703,12 +701,13 @@ function applyPatch(patch){
     else if(ENUM[k]){if(!ENUM[k].includes(v))continue;nv=v;}
     else if(BOOL.includes(k))nv=!!v;
     else if(k==='conns'){nv=cleanConns(v);if(!nv||JSON.stringify(nv)===JSON.stringify(st.conns))continue;}
+    else if(k==='noBars'){nv=cleanNoBars(v);if(!nv||JSON.stringify(nv)===JSON.stringify(st.noBars))continue;}
     else continue;
     if(st[k]===nv)continue;
     st[k]=nv;
     if(k==='text')r.geo=r.geo<0?220:Math.min(r.geo,220);
     else if(k==='uk'||k==='width'||k==='thick'||k==='shank')r.geo=r.geo<0?120:Math.min(r.geo,120);
-    else if(k==='repeat'||k==='font'||k==='gap'||k==='bars'||k==='bevel'||k==='conns')r.geo=r.geo<0?10:Math.min(r.geo,10);
+    else if(k==='repeat'||k==='font'||k==='gap'||k==='bars'||k==='bevel'||k==='conns'||k==='noBars')r.geo=r.geo<0?10:Math.min(r.geo,10);
     else if(k==='pose')r.pose=true;
     else if(k==='metal'||k==='load'){r.stress=true;r.accum=true;}
     else if(k==='turn')r.turn=true;
@@ -758,7 +757,8 @@ function setEditing(o){
   if(o&&o.active){const c=Math.max(0,o.caret|0);if(!ui.edit||ui.edit.caret!==c||ui.edit.text!==st.text){ui.edit={caret:c,text:st.text,followed:false};ui.editAt=performance.now();}if(ui.sel!=='letters')ui.sel='letters';}
   else ui.edit=null;
 }
-function select(part,index){ui.sel=part==='letters'||part==='band'?part:part==='conn'&&st.conns[index]?'conn:'+index:null;if(ui.sel!=='letters')ui.edit=null;return ui.sel?bboxOf(ui.sel):null;}
+function select(part,index){ui.sel=part==='letters'||part==='band'?part:part==='conn'&&st.conns[index]?'conn:'+index
+  :part==='bar'&&RING&&(RING.autoBars||[]).some(b=>b.k===index)?'bar:'+index:null;if(ui.sel!=='letters')ui.edit=null;return ui.sel?bboxOf(ui.sel):null;}
 const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),setInsets,
   setInteractive,setEditing,select,setTool,layout,setOverlayStyle:o=>{Object.assign(ui.style,o||{});},
   resetView:()=>{userZoomed=false;defaultView(true);},
@@ -769,7 +769,7 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
 /* --------------------------------------------------------------------- boot */
 applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
 if(host.overlay&&host.overlay.getContext){ui.overlay=host.overlay;ui.ctx=host.overlay.getContext('2d');}
-window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;snapFocus();if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),get ui(){return ui},get af(){return af},project:p=>project(p),caretX:c=>caretX(c)};
+window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
 mounted=true;
 (async()=>{
   await fontsReady(); if(!alive)return;

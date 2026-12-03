@@ -33,9 +33,11 @@ export interface PanelProps {
 /** The small card shown next to a part of the ring the customer clicked (desktop). */
 export interface PartCardProps {
   part: RingPart;
-  /** for a connector: its position in the list, and the letters it joins */
+  /** for a connector: its position in the list; for an automatic bar: its gap. pair: the pieces it joins; barKey: the
+      bar's entry for noBars (removing it) */
   index?: number;
   pair?: { a: string; b: string } | null;
+  barKey?: string;
   params: Record<string, unknown>;
   update: (patch: Record<string, unknown>) => void;
   ring: RingInfo | null;

@@ -5,6 +5,7 @@ import { useBag } from '@/components/bag/BagProvider';
 import type { AnalysisInfo, BBox, EngineListener, Insets, RingInfo, RingPart, StlEvent, StructureInfo } from '@/components/engine/types';
 import { useRingEngine } from '@/components/engine/useRingEngine';
 import { blobToDataURL, saveBlob } from '@/lib/download';
+import { MAX_REMOVED_BARS, removeBar } from '@/lib/rings/lettered';
 import { designOf, RINGS, type RingId } from '@/lib/rings/registry';
 import type { AnyRing } from '@/lib/rings/types';
 import { decodeDesign, encodeDesign } from '@/lib/share';
@@ -21,7 +22,7 @@ const MOBILE_BP = 900;
 const REVEAL_MS = 1500;
 
 type Phase = 'loading' | 'reveal' | 'guide' | 'full';
-type Selection = { part: RingPart; index?: number; pair?: { a: string; b: string } | null; bbox: BBox | null; nonce: number };
+type Selection = { part: RingPart; index?: number; pair?: { a: string; b: string } | null; barKey?: string; bbox: BBox | null; nonce: number };
 const isPhone = () => window.innerWidth < MOBILE_BP;
 
 /* ── The part card keeps clear of the ring ──
@@ -182,12 +183,12 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       case 'stl': setStl(data as StlEvent); break;
       case 'params': setParams((p) => ({ ...p, ...(data as Record<string, unknown>) })); break;
       case 'select': {
-        const s = data as { part: RingPart | null; index?: number; bbox?: BBox | null; caret?: number | null; a?: string; b?: string };
+        const s = data as { part: RingPart | null; index?: number; bbox?: BBox | null; caret?: number | null; a?: string; b?: string; key?: string };
         if (!s.part) {
           closeSelection(false);
           break;
         }
-        setSelection({ part: s.part, index: s.index, pair: s.a != null && s.b != null ? { a: s.a, b: s.b } : null, bbox: s.bbox ?? null, nonce: Date.now() });
+        setSelection({ part: s.part, index: s.index, pair: s.a != null && s.b != null ? { a: s.a, b: s.b } : null, barKey: s.key, bbox: s.bbox ?? null, nonce: Date.now() });
         if (isPhone()) setFocus({ section: PART_SECTION[s.part] ?? s.part, nonce: Date.now() });
         if (s.part === 'letters' && def.editableText) beginEditing(s.caret ?? null);
         else editRef.current?.blur();
@@ -313,11 +314,19 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         closeSelection();
         setParams((p) => ({ ...p, conns }));
         apiRef.current?.set({ conns });
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && selection?.part === 'bar' && selection.barKey) {
+        // an automatic bar: remember it as removed (Strength › Supports can restore it)
+        e.preventDefault();
+        const noBars = removeBar((paramsRef.current.noBars as string[] | undefined) ?? [], selection.barKey, ring?.bars);
+        if (!noBars) { say(`Up to ${MAX_REMOVED_BARS} bars can be removed one by one. Turn off Reinforce thin joints to remove them all.`); return; }
+        closeSelection();
+        setParams((p) => ({ ...p, noBars }));
+        apiRef.current?.set({ noBars });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection, tool, closeSelection, setTool, apiRef]);
+  }, [selection, tool, closeSelection, setTool, apiRef, ring, say]);
 
   /* overlay colours follow the studio surface: very dark grey on light floors, soft light grey on Onyx */
   const tone = SURFACES.find((s) => s.id === params.surface)?.tone ?? 'light';
@@ -356,6 +365,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     // removing a connector renumbers the rest: let go of a selected one first
     const before = paramsRef.current.conns as unknown[] | undefined;
     if (Array.isArray(patch.conns) && before && patch.conns.length < before.length && selectionRef.current?.part === 'conn') closeSelection();
+    if (Array.isArray(patch.noBars) && selectionRef.current?.part === 'bar') closeSelection();
     setParams((p) => ({ ...p, ...patch }));
     apiRef.current?.set(patch);
   }, [apiRef, closeSelection]);
@@ -389,8 +399,8 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       // the ring makes room for the card (and takes it back when the card closes)
       const room = cardWantRef.current && !isPhone() ? CARD_ROOM : 0;
       if (roomRef.current !== room) {
-        roomRef.current += (room - roomRef.current) * (1 - Math.exp(-dt * 7));
-        if (Math.abs(room - roomRef.current) < 0.5) roomRef.current = room;
+        roomRef.current += (room - roomRef.current) * (1 - Math.exp(-dt * 18));
+        if (Math.abs(room - roomRef.current) < 1.5) roomRef.current = room;
         api.setInsets(insetsNow(), { shiftOnly: true });
       }
       const el = cardRef.current;
@@ -404,7 +414,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       side = spot.side;
       if (!at) at = { x: spot.left, y: spot.top };
       else {
-        const k = 1 - Math.exp(-dt * 7);
+        const k = 1 - Math.exp(-dt * 16);
         at.x += (spot.left - at.x) * k;
         at.y += (spot.top - at.y) * k;
       }
@@ -519,7 +529,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       {card && (
         <div ref={cardRef} className={`part-card-pos${card.leaving ? ' is-leaving' : ''}`}>
           <div key={card.sel.nonce} className="part-card" role="dialog" aria-label="Edit this part of the ring">
-            <PartCard part={card.sel.part} index={card.sel.index} pair={card.sel.pair} params={params} update={update} ring={ring} structure={structure}
+            <PartCard part={card.sel.part} index={card.sel.index} pair={card.sel.pair} barKey={card.sel.barKey} params={params} update={update} ring={ring} structure={structure}
               editing={editing} onClose={() => closeSelection()} tool={tool} setTool={setTool} />
           </div>
         </div>

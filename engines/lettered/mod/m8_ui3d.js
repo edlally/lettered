@@ -3,8 +3,9 @@
    Hover / select the ring's parts (the lettering, the plain back band), a text caret drawn on the face of the letters
    while the page edits the word, and an up/down gumball on the selected part: the letter height on the lettering,
    the width of the plain band on the band (shank, % of the letter height, shown in mm), the height of a connector.
-   Parts are 'letters', 'band' and 'conn:<i>' (the i-th entry of st.conns). The connector tool (setTool('connector'))
-   previews where a bar would land between two letters (two dashed lines) and places it on click.
+   Parts are 'letters', 'band', 'conn:<i>' (the i-th entry of st.conns) and 'bar:<k>' (the automatic bar at gap k; it has
+   no gumball, the page offers to remove it). The connector tool (setTool('connector')) previews where a bar would land
+   in an open gap (two dashed lines) and places it on click; over a gap that is already closed the cursor says no.
    Drawn on the host's overlay canvas (2D, CSS pixels, above the path-traced canvas); it never touches the path tracer.
    Picking ray-marches the exact CPU twin of the ring SDF (makeSDF, m7) through the same camera + lens as the shader.
    Pointer input arrives from the interaction section of engine.js (uiHover / uiClick / uiGizmo*).
@@ -75,14 +76,19 @@ function caretFromU(u){
 }
 
 /* ---- parts as annular-sector boxes in ring-local space (angles a, radii r, heights y; mm) ---- */
-const partKind=p=>p&&p.startsWith('conn:')?'conn':p;
-const partIdx=p=>p&&p.startsWith('conn:')?+p.slice(5):-1;
-const partInfo=p=>p&&p.startsWith('conn:')?{part:'conn',index:+p.slice(5)}:{part:p||null};
+const partKind=p=>p&&p.startsWith('conn:')?'conn':p&&p.startsWith('bar:')?'bar':p;
+const partIdx=p=>p&&p.startsWith('conn:')?+p.slice(5):p&&p.startsWith('bar:')?+p.slice(4):-1;
+const partInfo=p=>{const k=partKind(p);return k==='conn'||k==='bar'?{part:k,index:partIdx(p)}:{part:p||null};};
+/* the drawn copy (nearest the camera) of a rect list: a repeated word has one per repeat */
+function nearestRect(list){
+  const R=RING;if(!list.length)return null;const lc=worldToLocal(getCamera().pos),ac=Math.atan2(lc[0],lc[2]);let best=null,bd=9;
+  for(const rc of list){const a=((rc.x0+rc.x1)/2/R.W-0.5)*TAU,d=Math.abs(((a-ac+Math.PI)%TAU+TAU)%TAU-Math.PI);if(d<bd){bd=d;best=rc;}}return best;
+}
+const autoBarsAt=k=>RING&&RING.autoBars?RING.autoBars.filter(b=>b.k===k):[];
 /* the placed copy of connector ci nearest the camera (a repeated word has one per repeat) */
 function connRect(ci){
   const R=RING,pc=R&&R.conns&&R.conns[ci];
-  if(pc&&pc.ok&&pc.rects.length){const lc=worldToLocal(getCamera().pos),ac=Math.atan2(lc[0],lc[2]);let best=null,bd=9;
-    for(const rc of pc.rects){const a=((rc.x0+rc.x1)/2/R.W-0.5)*TAU,d=Math.abs(((a-ac+Math.PI)%TAU+TAU)%TAU-Math.PI);if(d<bd){bd=d;best=rc;}}return best;}
+  if(pc&&pc.ok&&pc.rects.length)return nearestRect(pc.rects);
   const pd=ui.pendingConn;return pd&&pd.ci===ci?pd.rect:null;
 }
 function partBox(part){
@@ -93,6 +99,10 @@ function partBox(part){
     const pc=R.conns&&R.conns[ci],moved=ui.connY&&ui.connY.ci===ci&&ui.connY.ring===R;
     const yc=moved||!(pc&&pc.ok)?c.y:pc.y,hh=(rc.y1-rc.y0)/R.ppm/2,m=0.15,pa=m/g.rin;
     return {a0:ang(rc.x0)-pa,a1:ang(rc.x1)+pa,full:false,y0:yc-hh-m,y1:yc+hh+m,ri:g.rin-m,ro:g.rin+barT()+m};
+  }
+  if(partKind(part)==='bar'){
+    const rc=nearestRect(autoBarsAt(partIdx(part)).map(b=>b.rect));if(!rc)return null;const m=0.15,pa=m/g.rin;
+    return {a0:ang(rc.x0)-pa,a1:ang(rc.x1)+pa,full:false,y0:connRowY(R,rc.y1)-m,y1:connRowY(R,rc.y0)+m,ri:g.rin-m,ro:g.rin+barT()+m};
   }
   const ext=()=>{let x0=1e9,x1=-1e9;for(const it of ins){const s=inkSpan(it);x0=Math.min(x0,s[0]);x1=Math.max(x1,s[1]);}return [x0,x1];};
   if(part==='letters'){
@@ -142,10 +152,10 @@ function pickAt(x,y){
       const u=Math.atan2(p[0],p[2])/TAU+0.5,s4=new Float64Array(4);S.planAt(u,p[1],s4);
       const mode=RING.plan.mode;
       let part=mode==='shank'&&s4[3]<0.05&&s4[3]<s4[0]-0.02&&s4[3]<s4[2]?'band':'letters';
-      if(part==='letters'&&s4[2]<0.06&&s4[0]>0.02){                 /* on a bar between letters: one of the customer's connectors? */
-        const R=RING,x=u*R.W,row=R.H/2-p[1]*R.ppm;
-        (R.conns||[]).forEach((c,i)=>{if(part!=='letters')return;
-          for(const rc of c.rects)for(const o of [-R.W,0,R.W])if(x>=rc.x0+o-2&&x<=rc.x1+o+2&&row>=rc.y0-2&&row<=rc.y1+2){part='conn:'+i;return;}});
+      if(s4[2]<0.06&&s4[0]>0.02&&(mode!=='shank'||s4[3]>0.02)){          /* on a bar: one of the customer's connectors, or an automatic bar? */
+        const R=RING,x=u*R.W,row=R.H/2-p[1]*R.ppm,inR=rc=>{for(const o of [-R.W,0,R.W])if(x>=rc.x0+o-2&&x<=rc.x1+o+2&&row>=rc.y0-2&&row<=rc.y1+2)return true;return false;};
+        (R.conns||[]).forEach((c,i)=>{if(part.includes(':'))return;if(c.rects.some(inR))part='conn:'+i;});
+        if(!part.includes(':'))for(const b of R.autoBars||[])if(inR(b.rect)){part='bar:'+b.k;break;}
       }
       return {part,u,local:p};
     }
@@ -174,6 +184,7 @@ const GIZMO={
   conn:{name:'Connector',get:ci=>st.conns[ci]?st.conns[ci].y:0,put:(v,ci)=>putConnY(ci,v),perMM:()=>1,step:0.25,label:ci=>connPos(st.conns[ci]?st.conns[ci].y:0)},
 };
 function gizmoGeom(C){
+  if(!GIZMO[partKind(ui.sel)])return null;                         /* an automatic bar has no gumball */
   const b=ui.sel&&partBox(ui.sel);if(!b)return null;
   const lc=worldToLocal(C.pos);let ac=Math.atan2(lc[0],lc[2]);if(ui.edit)ac+=0.3;   /* beside the caret while typing */
   if(partKind(ui.sel)==='conn')ac=0.5*(b.a0+b.a1);
@@ -219,19 +230,20 @@ function ringPointAt(x,y){
     if(Math.hypot(px,pz)>=g.rin-0.02)return {u:Math.atan2(px,pz)/TAU+0.5,y:py};}
   return null;
 }
-/* where a connector would land for the pointer at pt: the nearest gap, at the nearest height where one fits */
+/* where a connector would land for the pointer at pt: the nearest gap, at the nearest height where one fits.
+   Only an open gap takes one (gapOpen, m7): the pieces don't join by their shape, and no bar or connector closes it. */
 function connCandidate(pt){
   const R=RING;if(!R||!R.barD||!pt||R.plan.mode==='plain')return null;const h=ringPointAt(pt[0],pt[1]);if(!h)return null;
   const x=h.u*R.W,d=R.barD,J=R.joints;let best=-1,bd=1e9;
   for(let i=0;i<J.length;i++){const dx=Math.abs((((x-J[i].x)%R.W)+R.W*1.5)%R.W-R.W/2);if(dx<bd){bd=dx;best=i;}}
-  if(best<0||bd>0.8*R.cap||!J[best].rows)return {hit:true};
+  if(best<0||bd>0.8*R.cap||!J[best].rows||!gapOpen(R,best))return {hit:true};
   const jt=J[best],s0=connNearest(jt,Math.round(R.H/2-h.y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)return {hit:true};
   const rect=connFit(jt,s0,d,R.plan.cap);
   return {hit:true,ji:best,k:R.plan.mode==='cyc'?best%R.plan.pieces.length:best,rect,y:+connRowY(R,rect.y0+d.hbPx/2).toFixed(2),a:jt.a,b:jt.b};
 }
 function placeConn(c){
   const list=(st.conns||[]).slice();
-  let ci=list.findIndex(o=>o.k===c.k&&Math.abs(o.y-c.y)<RING.barD.hbMM);
+  let ci=list.findIndex(o=>o.k===c.k);                     /* one connector per gap */
   if(ci<0&&list.length>=8){setTool(null);emit('tool',{tool:null,full:true});return;}
   if(ci<0){list.push({k:c.k,y:c.y});ci=list.length-1;ui.pendingConn={ci,rect:c.rect};set({conns:list});emit('params',{conns:list});}
   setTool(null);emit('tool',{tool:null});
@@ -262,7 +274,13 @@ function uiGizmoDrag(pt,g){
   g.dragging=true;g.P.put(g.v0+along/g.ppm*g.perMM,g.ci);
 }
 function uiGizmoUp(g,click){if(click&&!g.dragging&&g.zone!=='drag')g.P.put(g.P.get(g.ci)+(g.zone==='up'?g.P.step:-g.P.step),g.ci);}
-function connPair(part){const ci=partIdx(part),pc=ci>=0&&RING&&RING.conns?RING.conns[ci]:null;return pc?{a:pc.a,b:pc.b}:{};}
+/* the two pieces a connector or an automatic bar joins (a piece is a character, ' ' for a gap bar, 'band' for the band) */
+function partPair(part){
+  const k=partKind(part),i=partIdx(part);
+  if(k==='conn'){const pc=RING&&RING.conns?RING.conns[i]:null;return pc?{a:pc.a,b:pc.b}:{};}
+  if(k==='bar'){const b=autoBarsAt(i)[0];return b?{a:b.a,b:b.b,key:b.key}:{};}
+  return {};
+}
 function uiClick(pt){
   if(!ui.interactive)return;
   if(ui.tool){const c=connCandidate(pt);if(c&&c.rect){placeConn(c);return;}
@@ -271,7 +289,7 @@ function uiClick(pt){
   const h=pickAt(pt[0],pt[1]);
   if(!h){if(ui.sel||ui.edit){ui.sel=null;ui.edit=null;emit('select',{part:null});}return;}
   ui.sel=h.part;if(h.part!=='letters')ui.edit=null;
-  emit('select',Object.assign(partInfo(h.part),{bbox:bboxOf(h.part),caret:h.part==='letters'?caretFromU(h.u):null},connPair(h.part)));
+  emit('select',Object.assign(partInfo(h.part),{bbox:bboxOf(h.part),caret:h.part==='letters'?caretFromU(h.u):null},partPair(h.part)));
 }
 
 /* ---- drawing ---- */
@@ -337,7 +355,7 @@ function followCaret(C){
 }
 function stepCaretFollow(dt){
   if(ui.azGoal==null)return;const d=ui.azGoal-cam.az;
-  if(Math.abs(d)<0.004){cam.az=ui.azGoal;ui.azGoal=null;}else cam.az+=d*(1-Math.exp(-dt*5));
+  if(Math.abs(d)<0.004){cam.az=ui.azGoal;ui.azGoal=null;}else cam.az+=d*(1-Math.exp(-dt*14));
   resetAccum();bump();
 }
 /* the connector tool's preview: the bar's top and bottom edges on its outer face, as two dashed lines */

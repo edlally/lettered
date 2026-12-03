@@ -7,7 +7,7 @@ import { Chips, Section, Segmented, Slider, Swatches, Toggle } from '@/component
 import { Guide, type GuideStep } from '@/components/ui/Guide';
 import { formatPrice } from '@/lib/money';
 import type { RingInfo } from '@/components/engine/types';
-import { cleanText, FINISHES, FONTS, GAPS, MAX_CONNECTORS, METALS, RANGES, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
+import { cleanText, FINISHES, FONTS, GAPS, MAX_CONNECTORS, MAX_REMOVED_BARS, METALS, pieceName, RANGES, removeBar, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
 import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
@@ -15,7 +15,7 @@ type Conn = { k: number; y: number };
 /** Everything the Lettered engine takes: the product (see LetteredDesign) plus the studio view. */
 type LetteredParams = {
   text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; uk: number | null; width: number; thick: number; shank: number;
-  metal: Id<typeof METALS>; finish: Id<typeof FINISHES>; bars: boolean; bevel: boolean; conns: Conn[];
+  metal: Id<typeof METALS>; finish: Id<typeof FINISHES>; bars: boolean; bevel: boolean; conns: Conn[]; noBars: string[];
   surface: SurfaceId; pose: Id<typeof POSES>; exposure: number; turn: boolean; heat: boolean; load: number;
   lens: Id<typeof LENSES>; fov: number;
 };
@@ -23,7 +23,10 @@ type LetteredParams = {
 const mm = (x: number) => `${x.toFixed(1)} mm`;
 /** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
 const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
-const pairText = (a?: string, b?: string) => (a && b ? `${a.trim() || '·'}\u2013${b.trim() || '·'}` : 'Connector');
+const pieceShort = (c: string) => (c === 'band' ? 'band' : c.trim() || '·');
+const pairText = (a?: string | null, b?: string | null, none = 'Connector') => (a && b ? `${pieceShort(a)}\u2013${pieceShort(b)}` : none);
+/** Why a connector in the list isn't on the ring right now. */
+const CONN_WHY: Record<string, string> = { joined: 'not needed here now', twice: 'this gap has one', room: 'no room here now' };
 type TabId = 'design' | 'strength' | 'studio';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'design', label: 'Design' }, { id: 'strength', label: 'Strength' }, { id: 'studio', label: 'Studio' },
@@ -38,10 +41,14 @@ const STL_QUALITY = [
   { id: '0.055', label: 'Fine' },
 ] as const;
 
-/** Why a connector can't be added right now (or null if it can). */
+/** Why a connector can't be added right now (or null if it can). A gap takes one only while it is open: the two pieces
+    don't join by their own shape and no bar closes it. */
 function connBlock(v: LetteredParams, r: RingInfo | null): string | null {
   if (v.conns.length >= MAX_CONNECTORS) return `Up to ${MAX_CONNECTORS} connectors.`;
-  if (r && !r.connSpots) return 'No gap between letters has room for a bar.';
+  if (r && !r.connSpots) {
+    return r.bars?.some((b) => b.on) ? 'Every open gap already has a bar. Click a bar on the ring to remove it, then place your own.'
+      : 'Every gap is already joined, so no connector is needed.';
+  }
   return null;
 }
 
@@ -51,7 +58,7 @@ function ConnectorTool({ v, ring, tool, setTool }: { v: LetteredParams; ring: Ri
   if (tool === 'connector') {
     return (
       <div className="tool-on" role="status">
-        <p>Click between two letters on the ring. Dashed lines show where the bar will go.</p>
+        <p>Click an open gap between two letters on the ring. Dashed lines show where the bar will go.</p>
         <button type="button" className="btn sm" onClick={() => setTool(null)}>Cancel</button>
       </div>
     );
@@ -177,6 +184,8 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
   }
   const stlBusy = p.stl?.phase === 'progress';
   const removeConn = (i: number) => update({ conns: v.conns.filter((_, j) => j !== i) });
+  const removed = (r?.bars ?? []).filter((b) => b.removed && !b.conn);
+  const restoreBar = (key: string) => update({ noBars: v.noBars.filter((k) => k !== key) });
 
   let i = 0;
   return (
@@ -215,6 +224,17 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
 
         {tab === 'strength' && (<Section id="supports" title="Supports" index={i++}>
           <Toggle label="Reinforce thin joints" hint={barsHint} checked={v.bars} onChange={(bars) => p.update({ bars })} />
+          {v.bars && removed.length > 0 && (
+            <ul className="conn-list">
+              {removed.map((b) => (
+                <li key={b.key} className="is-off">
+                  <span>{pairText(b.a, b.b, 'Bar')}</span>
+                  <small>bar removed</small>
+                  <button type="button" className="btn xs" onClick={() => restoreBar(b.key)}>Restore</button>
+                </li>
+              ))}
+            </ul>
+          )}
           <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
           <div className="conn-block">
             <div className="row-label"><span>Connectors</span><small>{v.conns.length ? `${v.conns.length} added` : 'Bars between two letters'}</small></div>
@@ -225,7 +245,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
                   return (
                     <li key={`${c.k}:${j}`} className={placed && !placed.ok ? 'is-off' : ''}>
                       <span>{pairText(placed?.a, placed?.b)}</span>
-                      <small>{placed ? (placed.ok ? `${placed.y >= 0 ? '+' : ''}${placed.y.toFixed(1)} mm` : 'no room here now') : ''}</small>
+                      <small>{placed ? (placed.ok ? `${placed.y >= 0 ? '+' : ''}${placed.y.toFixed(1)} mm` : CONN_WHY[placed.why ?? 'room']) : ''}</small>
                       <button type="button" className="icon-x" aria-label={`Remove connector ${pairText(placed?.a, placed?.b)}`} onClick={() => removeConn(j)}>×</button>
                     </li>
                   );
@@ -290,10 +310,33 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
   );
 }
 
-/** Card beside the part of the ring the customer clicked: the lettering, the plain back band, or a connector. */
+/** Card beside the part of the ring the customer clicked: the lettering, the plain back band, a connector, or an
+    automatic bar. */
 export function LetteredPartCard(p: PartCardProps) {
   const v = p.params as LetteredParams;
   const shankApplies = !v.repeat && p.ring?.mode === 'shank';
+  if (p.part === 'bar') {
+    const key = p.barKey, next = key ? removeBar(v.noBars ?? [], key, p.ring?.bars) : null;
+    const remove = (thenPlace: boolean) => {
+      if (!next) return;
+      p.update({ noBars: next });
+      p.onClose();
+      if (thenPlace && v.conns.length < MAX_CONNECTORS) p.setTool('connector');
+    };
+    return (
+      <PartCardFrame title="Bar" onClose={p.onClose}>
+        <p className="card-hint">Added automatically: {p.pair ? `${pieceName(p.pair.a)} and ${pieceName(p.pair.b)}` : 'these two pieces'} only touch over a short distance, so a bar inside the ring holds them together.</p>
+        {next ? (
+          <div className="btn-row">
+            <button type="button" className="btn sm" onClick={() => remove(false)}>Remove</button>
+            {v.conns.length < MAX_CONNECTORS && <button type="button" className="btn sm" onClick={() => remove(true)}>Place my own</button>}
+          </div>
+        ) : (
+          <p className="card-hint">Up to {MAX_REMOVED_BARS} bars can be removed one by one. Turn off Reinforce thin joints (Strength › Supports) to remove them all.</p>
+        )}
+      </PartCardFrame>
+    );
+  }
   if (p.part === 'conn') {
     const i = p.index ?? -1, placed = p.ring?.conns?.[i], c = v.conns[i];
     const pair = p.pair ?? (placed ? { a: placed.a, b: placed.b } : null);
@@ -301,9 +344,10 @@ export function LetteredPartCard(p: PartCardProps) {
     const y = placed?.ok ? placed.y : c.y;
     return (
       <PartCardFrame title="Connector" onClose={p.onClose}>
-        <p className="card-hint">{pair ? `Joins ${pair.a.trim() || 'the space'} and ${pair.b.trim() || 'the space'}.` : 'A bar between two letters.'} Drag the arrows on the ring to move it up or down.</p>
+        <p className="card-hint">{pair && pair.a && pair.b ? `Joins ${pieceName(pair.a)} and ${pieceName(pair.b)}.` : 'A bar between two letters.'} Drag the arrows on the ring to move it up or down.</p>
         <div className="row-label gap-top"><span>Height</span><b className="num">{`${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`}</b></div>
-        {placed && !placed.ok && <p className="card-hint">No room for it here with the current letters.</p>}
+        {placed && !placed.ok && <p className="card-hint">{placed.why === 'joined' ? 'The letters already join here, so it isn’t needed with the current word.'
+          : placed.why === 'twice' ? 'Another connector already holds this gap.' : 'No room for it here with the current letters.'}</p>}
         <div className="btn-row">
           <button type="button" className="btn sm" onClick={() => { p.update({ conns: v.conns.filter((_, j) => j !== i) }); p.onClose(); }}>Remove</button>
           {!connBlock(v, p.ring) && <button type="button" className="btn sm" onClick={() => p.setTool('connector')}>Add another</button>}

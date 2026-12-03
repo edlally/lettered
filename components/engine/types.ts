@@ -1,6 +1,6 @@
 /** Contract between the site and a headless ring engine (see engines/<id>/HANDOFF.md §10). */
 export interface Insets { top?: number; right?: number; bottom?: number; left?: number }
-export type RingPart = 'letters' | 'band' | 'conn';
+export type RingPart = 'letters' | 'band' | 'conn' | 'bar';
 export interface BBox { x0: number; y0: number; x1: number; y1: number }
 
 export interface RingInfo {
@@ -8,10 +8,14 @@ export interface RingInfo {
   letterScale: number; repeats: number; widthScale: number; shank: number | null;
   /** width of the plain back band (mm), when there is one */
   bandWidth?: number | null;
-  /** connectors as placed: k = gap, y = height (mm) where it actually sits, ok = it fits there; a/b = the letters it joins */
-  conns?: { k: number; y: number; ok: boolean; a: string; b: string }[];
-  /** gaps between letters that could take a connector */
+  /** connectors as placed: k = gap, y = height (mm) where it actually sits, ok = placed; a/b = the pieces it joins (a character,
+      ' ' for a gap bar, 'band' for the back band). why, when not placed: 'joined' = the pieces already join there,
+      'twice' = an earlier connector has the gap, 'room' = no height fits */
+  conns?: { k: number; y: number; ok: boolean; a: string | null; b: string | null; why: 'joined' | 'twice' | 'room' | null }[];
+  /** open gaps that could take a connector now */
   connSpots?: number;
+  /** every gap where an automatic bar is possible: on = drawn, removed = in noBars (key), conn = a connector took its place */
+  bars?: { k: number; key: string; a: string; b: string; on: boolean; removed: boolean; conn: boolean }[];
 }
 export interface StructureInfo { mode: string; joints: number; weak: number; bars: number }
 export type AnalysisInfo =
@@ -36,7 +40,8 @@ export interface EngineEvents {
   stl: StlEvent;
   interact: { kind: 'pointer' | 'zoom' };
   hover: { part: RingPart | null };
-  select: { part: RingPart | null; index?: number; bbox?: BBox | null; caret?: number | null; a?: string; b?: string };
+  /** index: a connector's position in the conns list, or an automatic bar's gap; key: the bar's noBars entry */
+  select: { part: RingPart | null; index?: number; bbox?: BBox | null; caret?: number | null; a?: string; b?: string; key?: string };
   /** the placing tool turned on or off (full: no room for another connector) */
   tool: { tool: 'connector' | null; full?: boolean };
   /** a parameter the engine changed itself (e.g. band width from the gumball) */
@@ -56,7 +61,7 @@ export interface RingEngineApi {
   /** hover / click parts in 3D, gumball, caret (overlay canvas required) */
   setInteractive(on: boolean): void;
   setEditing(o: { active: boolean; caret?: number }): void;
-  /** select a part; for 'conn', index is the connector's position in the conns list */
+  /** select a part; for 'conn', index is the connector's position in the conns list; for 'bar', the gap */
   select(part: RingPart | null, index?: number): BBox | null;
   /** 'connector': hover shows where a bar would go (dashed lines), a click places it */
   setTool(tool: 'connector' | null): void;
