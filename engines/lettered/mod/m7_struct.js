@@ -101,6 +101,7 @@ const autoBarWanted=(R,ji,off)=>{const jt=R.joints[ji];return !!(st.bars&&jt.wea
 function placeConns(R,ctx){
   const out=[],d=R.barD,capPx=R.plan.cap,W=R.W,taken=new Set();
   (st.conns||[]).forEach(c=>{
+    if(c.l!=null){out.push({l:c.l,x:c.x,y:c.y,ok:false,a:null,b:null,rects:[],why:null});return;}   /* inside a letter: placeInConns */
     const js=connJoints(R,c.k),j0=js.length?R.joints[js[0]]:null;
     const info={k:c.k,y:c.y,ok:false,a:j0?j0.a:null,b:j0?j0.b:null,rects:[],why:null};
     if(!j0)info.why='room';
@@ -138,10 +139,92 @@ function barList(R){
 }
 /* gap ji is open for a connector: weak, no automatic bar drawn, no connector yet */
 const gapOpen=(R,ji)=>{const jt=R.joints[ji];return !!(jt&&jt.weak&&!jt.barOn&&!jt.connOn);};
-/* how many gaps in the word could take a connector now */
+/* how many places could take a connector now: open gaps between pieces, plus letters with an open space inside */
 function connSpots(R){let n=0;
   for(let k=0;k<connGapCount(R);k++)if(gapOpen(R,k)&&connCanFit(R,k))n++;
+  const m=R.plan.pieces?R.plan.pieces.length:0,open=ringOpen(R);
+  if(open)for(let l=0;l<m;l++){const it=letterInsts(R,l)[0];if(it&&inAny(R,it,open))n++;}
   return n;
+}
+
+/* ---------------------------------------------------------------- connectors inside a letter (2026-12-03)
+   st.conns entries {l, x, y}: l = which piece of the word (every repeat with a repeated word), x = where across the letter
+   (0 = its left ink edge, 1 = its right), y = height as for gap connectors. The bar bridges two strokes of the same letter
+   (the arms of a V or U, the leg and stem of an R below its bowl), from the stroke left of x to the stroke right of it.
+   Only where that space is OPEN: the empty pixels between the strokes must connect to the ring's top or bottom edge
+   through empty space (openSpace, a flood fill of the whole strip: letters, band, every bar). A closed space (inside an
+   O, the triangle of an A, a space a bar has already sealed off) never takes one. */
+function inkRuns(rec){
+  if(rec.runs)return rec.runs;const d=rec.ctx.getImageData(0,0,rec.w,rec.h).data;rec.runs=[];
+  for(let y=0;y<rec.h;y++){const o=y*rec.w*4,row=[];let s0=-1;
+    for(let x=0;x<rec.w;x++){const on=d[o+x*4+3]>=128;if(on&&s0<0)s0=x;else if(!on&&s0>=0){row.push(s0,x);s0=-1;}}
+    if(s0>=0)row.push(s0,rec.w);rec.runs.push(row);}
+  return rec.runs;
+}
+/* the drawn copies of piece l (one, or one per repeat); gap pieces (' ') have no inside */
+function letterInsts(R,l){const I=R.inst||[],m=R.plan.pieces?R.plan.pieces.length:0;if(!(l>=0&&l<m))return [];
+  const o=[];for(let i=l;i<I.length;i+=(R.plan.mode==='cyc'?m:I.length))if(I[i].rec.ch!==' ')o.push(I[i]);return o;}
+/* material occupancy (letters, bars, band) and the open empty space: empty pixels joined to the strip's top or bottom
+   rows (wrapping round the ring) through empty pixels, 4-connected */
+function occupancy(m0,m2,m3){const o=new Uint8Array(m0.length);for(let i=0;i<o.length;i++)o[i]=m0[i]|m2[i]|m3[i];return o;}
+function occFromCanvases(cx,W,H){const a=[0,2,3].map(c=>cx[c].getImageData(0,0,W,H).data),o=new Uint8Array(W*H);
+  for(let i=0,j=3;i<W*H;i++,j+=4)o[i]=(a[0][j]>=128||a[1][j]>=128||a[2][j]>=128)?1:0;return o;}
+function openSpace(occ,W,H){
+  const open=new Uint8Array(W*H),stk=new Int32Array(W*H);let n=0;
+  const push=i=>{if(!occ[i]&&!open[i]){open[i]=1;stk[n++]=i;}};
+  for(let x=0;x<W;x++){push(x);push((H-1)*W+x);}
+  while(n){const i=stk[--n],y=(i/W)|0,x=i-y*W;push(y*W+(x+1)%W);push(y*W+(x+W-1)%W);if(y>0)push(i-W);if(y<H-1)push(i+W);}
+  return open;
+}
+const fillOcc=(occ,W,H,rc)=>{const y0=Math.max(0,Math.floor(rc.y0)),y1=Math.min(H,Math.ceil(rc.y1));
+  for(let y=y0;y<y1;y++)for(let x=Math.floor(rc.x0);x<Math.ceil(rc.x1);x++)occ[y*W+((x%W)+W)%W]=1;};
+/* the open space of the finished ring (cached), and of the ring without in-letter connector `skip` (for moving it) */
+function ringOpen(R){if(!R.occ)return null;if(!R.open)R.open=openSpace(R.occ,R.W,R.H);return R.open;}
+function ringOpenWithout(R,skip){
+  if(!R.occIn)return ringOpen(R);if(R.openSkip&&R.openSkip.ci===skip)return R.openSkip.open;
+  const occ=R.occIn.slice();(R.conns||[]).forEach((c,ci)=>{if(c.l!=null&&ci!==skip)for(const rc of c.rects)fillOcc(occ,R.W,R.H,rc);});
+  const open=openSpace(occ,R.W,R.H);R.openSkip={ci:skip,open};return open;
+}
+const gxOf=(it,x)=>it.rec.minL+x*(it.rec.maxR-it.rec.minL);
+const xOf=(it,gx)=>(gx-it.rec.minL)/Math.max(1,it.rec.maxR-it.rec.minL);
+/* the strokes either side of glyph column gx on glyph row r: [left run start, left end, right start, right end] or null */
+function sidesAt(rec,r,gx){const row=inkRuns(rec)[r];if(!row)return null;
+  for(let i=1;i+1<row.length;i+=2)if(row[i]<=gx&&row[i+1]>gx)return [row[i-1],row[i],row[i+1],row[i+2]];return null;}
+/* a bar inside letter copy `it` around column gx with its top on glyph row s0; why on failure ('closed' or null) */
+function inFit(R,it,gx,s0,d,open){
+  const rec=it.rec,s=it.s,W=R.W;if(s0<0||s0+d.hbPx>rec.h)return null;
+  let xl=1e9,xr=-1e9,aM=1e9,bM=1e9,gMax=-1e9,closed=false;
+  for(let r=s0;r<s0+d.hbPx;r++){const sd=sidesAt(rec,r,gx);if(!sd)return null;
+    const sr=Math.round(it.Y+r);if(sr<0||sr>=R.H)return null;
+    const xa=it.X+sd[1]*s,xb=it.X+sd[2]*s;
+    for(let x=Math.ceil(xa)+1;x<Math.floor(xb)-1;x++)if(!open[sr*W+((x%W)+W)%W]){closed=true;break;}
+    if(closed)return {closed:true};
+    if(xa<xl)xl=xa;if(xb>xr)xr=xb;aM=Math.min(aM,(sd[1]-sd[0])*s);bM=Math.min(bM,(sd[3]-sd[2])*s);gMax=Math.max(gMax,xb-xa);}
+  if(gMax<=0.75||aM<0.15*d.ppm||bM<0.15*d.ppm||xr-xl>R.plan.cap)return null;
+  const aE=Math.min(d.anchPx,aM*0.85),bE=Math.min(d.anchPx,bM*0.85);
+  return {x0:xl-aE,x1:xr+bE,y0:it.Y+s0,y1:it.Y+s0+d.hbPx};
+}
+function inNearest(R,it,gx,s0,d,open){const h=it.rec.h;
+  for(let o=0;o<=h;o++){for(const t of o?[s0-o,s0+o]:[s0]){const f=inFit(R,it,gx,t,d,open);if(f&&!f.closed)return t;}}return -1;}
+/* does letter copy `it` have any open inside space where a bar fits */
+function inAny(R,it,open){const rec=it.rec,d=R.barD,runs=inkRuns(rec);
+  for(let r=0;r+d.hbPx<=rec.h;r+=2){const row=runs[r];for(let i=1;i+1<row.length;i+=2){const f=inFit(R,it,(row[i]+row[i+1])/2,r,d,open);if(f&&!f.closed)return true;}}
+  return false;
+}
+/* place the in-letter connectors (after the gap connectors and the automatic bars, each against everything drawn so far) */
+function placeInConns(R,ctx,list,occ){
+  const d=R.barD,W=R.W,H=R.H;
+  list.forEach(info=>{if(info.l==null)return;
+    const its=letterInsts(R,info.l);if(!its.length){info.why='room';return;}
+    info.a=its[0].rec.ch;const open=openSpace(occ,W,H);let sawClosed=false;
+    for(const it of its){const gx=gxOf(it,info.x),want=Math.round(H/2-info.y*R.ppm-it.Y-d.hbPx/2);
+      const f0=inFit(R,it,gx,want,d,open);if(f0&&f0.closed){sawClosed=true;continue;}   /* never slide out of a closed space into another */
+      const s0=inNearest(R,it,gx,want,d,open);if(s0<0)continue;
+      const rc=inFit(R,it,gx,s0,d,open);ctx.fillStyle='#fff';for(const o of [-W,0,W])ctx.fillRect(rc.x0+o,rc.y0,rc.x1-rc.x0,rc.y1-rc.y0);
+      if(!info.ok){info.ok=true;info.y=+connRowY(R,rc.y0+d.hbPx/2).toFixed(2);}
+      info.rects.push(rc);}
+    for(const rc of info.rects)fillOcc(occ,W,H,rc);
+    if(!info.ok)info.why=sawClosed?'closed':'room';});
 }
 
 /* ---------------------------------------------------------------- JS twin of the shader's ring SDF */

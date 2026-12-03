@@ -9,7 +9,10 @@ export async function recordOrder(session: Stripe.Checkout.Session): Promise<voi
   const n = Number(session.metadata?.items ?? 0);
   const items = Array.from({ length: n }, (_, i) => {
     try {
-      return JSON.parse(session.metadata?.[`item_${i}`] ?? 'null');
+      // long designs are split over item_i, item_i_1, … (lib/checkout/session.ts)
+      let s = session.metadata?.[`item_${i}`] ?? 'null';
+      for (let n = 1; session.metadata?.[`item_${i}_${n}`] != null; n++) s += session.metadata[`item_${i}_${n}`];
+      return JSON.parse(s);
     } catch {
       return null;
     }

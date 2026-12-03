@@ -11,7 +11,7 @@ import { cleanText, FINISHES, FONTS, GAPS, MAX_CONNECTORS, MAX_REMOVED_BARS, MET
 import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
-type Conn = { k: number; y: number };
+type Conn = { k: number; y: number } | { l: number; x: number; y: number };
 /** Everything the Lettered engine takes: the product (see LetteredDesign) plus the studio view. */
 type LetteredParams = {
   text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; uk: number | null; width: number; thick: number; shank: number;
@@ -24,9 +24,9 @@ const mm = (x: number) => `${x.toFixed(1)} mm`;
 /** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
 const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
 const pieceShort = (c: string) => (c === 'band' ? 'band' : c.trim() || '·');
-const pairText = (a?: string | null, b?: string | null, none = 'Connector') => (a && b ? `${pieceShort(a)}\u2013${pieceShort(b)}` : none);
+const pairText = (a?: string | null, b?: string | null, none = 'Connector') => (a && b ? `${pieceShort(a)}\u2013${pieceShort(b)}` : a ? `inside ${a}` : none);
 /** Why a connector in the list isn't on the ring right now. */
-const CONN_WHY: Record<string, string> = { joined: 'not needed here now', twice: 'this gap has one', room: 'no room here now' };
+const CONN_WHY: Record<string, string> = { joined: 'not needed here now', twice: 'this gap has one', room: 'no room here now', closed: 'space closed now' };
 type TabId = 'design' | 'strength' | 'studio';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'design', label: 'Design' }, { id: 'strength', label: 'Strength' }, { id: 'studio', label: 'Studio' },
@@ -47,7 +47,7 @@ function connBlock(v: LetteredParams, r: RingInfo | null): string | null {
   if (v.conns.length >= MAX_CONNECTORS) return `Up to ${MAX_CONNECTORS} connectors.`;
   if (r && !r.connSpots) {
     return r.bars?.some((b) => b.on) ? 'Every open gap already has a bar. Click a bar on the ring to remove it, then place your own.'
-      : 'Every gap is already joined, so no connector is needed.';
+      : 'Every gap is already joined and no letter has an open space for a bar.';
   }
   return null;
 }
@@ -58,7 +58,7 @@ function ConnectorTool({ v, ring, tool, setTool }: { v: LetteredParams; ring: Ri
   if (tool === 'connector') {
     return (
       <div className="tool-on" role="status">
-        <p>Click an open gap between two letters on the ring. Dashed lines show where the bar will go.</p>
+        <p>Click an open gap between two letters, or an open space inside a letter (like a V). Dashed lines show where the bar will go.</p>
         <button type="button" className="btn sm" onClick={() => setTool(null)}>Cancel</button>
       </div>
     );
@@ -243,7 +243,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
                 {v.conns.map((c, j) => {
                   const placed = r?.conns?.[j];
                   return (
-                    <li key={`${c.k}:${j}`} className={placed && !placed.ok ? 'is-off' : ''}>
+                    <li key={`${'k' in c ? c.k : `l${c.l}`}:${j}`} className={placed && !placed.ok ? 'is-off' : ''}>
                       <span>{pairText(placed?.a, placed?.b)}</span>
                       <small>{placed ? (placed.ok ? `${placed.y >= 0 ? '+' : ''}${placed.y.toFixed(1)} mm` : CONN_WHY[placed.why ?? 'room']) : ''}</small>
                       <button type="button" className="icon-x" aria-label={`Remove connector ${pairText(placed?.a, placed?.b)}`} onClick={() => removeConn(j)}>×</button>
@@ -344,10 +344,11 @@ export function LetteredPartCard(p: PartCardProps) {
     const y = placed?.ok ? placed.y : c.y;
     return (
       <PartCardFrame title="Connector" onClose={p.onClose}>
-        <p className="card-hint">{pair && pair.a && pair.b ? `Joins ${pieceName(pair.a)} and ${pieceName(pair.b)}.` : 'A bar between two letters.'} Drag the arrows on the ring to move it up or down.</p>
+        <p className="card-hint">{'l' in c ? `Bridges the open space inside ${placed?.a ? pieceName(placed.a) : 'the letter'}.` : pair && pair.a && pair.b ? `Joins ${pieceName(pair.a)} and ${pieceName(pair.b)}.` : 'A bar between two letters.'} Drag the arrows on the ring to move it up or down.</p>
         <div className="row-label gap-top"><span>Height</span><b className="num">{`${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`}</b></div>
         {placed && !placed.ok && <p className="card-hint">{placed.why === 'joined' ? 'The letters already join here, so it isn’t needed with the current word.'
-          : placed.why === 'twice' ? 'Another connector already holds this gap.' : 'No room for it here with the current letters.'}</p>}
+          : placed.why === 'twice' ? 'Another connector already holds this gap.' : placed.why === 'closed' ? 'That space inside the letter is closed now, so it can’t take a bar.'
+          : 'No room for it here with the current letters.'}</p>}
         <div className="btn-row">
           <button type="button" className="btn sm" onClick={() => { p.update({ conns: v.conns.filter((_, j) => j !== i) }); p.onClose(); }}>Remove</button>
           {!connBlock(v, p.ring) && <button type="button" className="btn sm" onClick={() => p.setTool('connector')}>Add another</button>}

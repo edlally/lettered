@@ -10,8 +10,10 @@ export interface RingInfo {
   bandWidth?: number | null;
   /** connectors as placed: k = gap, y = height (mm) where it actually sits, ok = placed; a/b = the pieces it joins (a character,
       ' ' for a gap bar, 'band' for the back band). why, when not placed: 'joined' = the pieces already join there,
-      'twice' = an earlier connector has the gap, 'room' = no height fits */
-  conns?: { k: number; y: number; ok: boolean; a: string | null; b: string | null; why: 'joined' | 'twice' | 'room' | null }[];
+      'twice' = an earlier connector has the gap, 'room' = no height fits.
+      An in-letter connector has l (piece) and x (0..1 across it) instead of k, b = null, and why 'closed' when the space
+      between the strokes is enclosed. */
+  conns?: { k?: number; l?: number; x?: number; y: number; ok: boolean; a: string | null; b: string | null; why: 'joined' | 'twice' | 'room' | 'closed' | null }[];
   /** open gaps that could take a connector now */
   connSpots?: number;
   /** every gap where an automatic bar is possible: on = drawn, removed = in noBars (key), conn = a connector took its place */

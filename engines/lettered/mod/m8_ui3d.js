@@ -5,7 +5,8 @@
    the width of the plain band on the band (shank, % of the letter height, shown in mm), the height of a connector.
    Parts are 'letters', 'band', 'conn:<i>' (the i-th entry of st.conns) and 'bar:<k>' (the automatic bar at gap k; it has
    no gumball, the page offers to remove it). The connector tool (setTool('connector')) previews where a bar would land
-   in an open gap (two dashed lines) and places it on click; over a gap that is already closed the cursor says no.
+   (two dashed lines) in an open gap between pieces, or between two strokes of one letter where that space is open to the
+   ring's edge, and places it on click; over a closed gap or a closed space the cursor says no.
    Drawn on the host's overlay canvas (2D, CSS pixels, above the path-traced canvas); it never touches the path tracer.
    Picking ray-marches the exact CPU twin of the ring SDF (makeSDF, m7) through the same camera + lens as the shader.
    Pointer input arrives from the interaction section of engine.js (uiHover / uiClick / uiGizmo*).
@@ -171,11 +172,18 @@ const bandMM=()=>RING?st.shank/100*(RING.cap/RING.ppm):0;   /* exactly as the si
 function putNum(key,v,step,min,max){v=Math.max(min,Math.min(max,Math.round(v/step)*step));v=+v.toFixed(3);if(v===st[key])return;set({[key]:v});emit('params',{[key]:v});}
 /* move connector ci to height y, sliding to the nearest height where it fits */
 function putConnY(ci,y){
-  const R=RING,c=st.conns[ci];if(!R||!c||!R.barD)return;
-  const ji=connJoints(R,c.k)[0],jt=ji!=null?R.joints[ji]:null;if(!jt||!jt.rows)return;
-  const d=R.barD,s0=connNearest(jt,Math.round(R.H/2-y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)return;
-  const ny=+connRowY(R,jt.rows.Y+s0+d.hbPx/2).toFixed(2);if(ny===c.y)return;
-  const list=st.conns.map((o,i)=>i===ci?{k:o.k,y:ny}:o);ui.connY={ci,ring:R};set({conns:list});emit('params',{conns:list});
+  const R=RING,c=st.conns[ci];if(!R||!c||!R.barD)return;const d=R.barD;let ny;
+  if(c.l!=null){                                                 /* inside a letter: only through open space (itself left out) */
+    const it=letterInsts(R,c.l)[0];if(!it||!ringOpen(R))return;const open=ringOpenWithout(R,ci),gx=gxOf(it,c.x);
+    const s0=inNearest(R,it,gx,Math.round(R.H/2-y*R.ppm-it.Y-d.hbPx/2),d,open);if(s0<0)return;
+    ny=+connRowY(R,it.Y+s0+d.hbPx/2).toFixed(2);
+  }else{
+    const ji=connJoints(R,c.k)[0],jt=ji!=null?R.joints[ji]:null;if(!jt||!jt.rows)return;
+    const s0=connNearest(jt,Math.round(R.H/2-y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)return;
+    ny=+connRowY(R,jt.rows.Y+s0+d.hbPx/2).toFixed(2);
+  }
+  if(ny===c.y)return;
+  const list=st.conns.map((o,i)=>i===ci?Object.assign({},o,{y:ny}):o);ui.connY={ci,ring:R};set({conns:list});emit('params',{conns:list});
 }
 const connPos=y=>Math.abs(y)<0.05?'centred':`${Math.abs(y).toFixed(1)} mm ${y>0?'up':'down'}`;
 const GIZMO={
@@ -235,20 +243,35 @@ function ringPointAt(x,y){
 function connCandidate(pt){
   const R=RING;if(!R||!R.barD||!pt||R.plan.mode==='plain')return null;const h=ringPointAt(pt[0],pt[1]);if(!h)return null;
   const x=h.u*R.W,d=R.barD,J=R.joints;let best=-1,bd=1e9;
+  const inside=inLetterCandidate(R,x,h.y);if(inside)return inside;
   for(let i=0;i<J.length;i++){const dx=Math.abs((((x-J[i].x)%R.W)+R.W*1.5)%R.W-R.W/2);if(dx<bd){bd=dx;best=i;}}
   if(best<0||bd>0.8*R.cap||!J[best].rows||!gapOpen(R,best))return {hit:true};
   const jt=J[best],s0=connNearest(jt,Math.round(R.H/2-h.y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)return {hit:true};
   const rect=connFit(jt,s0,d,R.plan.cap);
   return {hit:true,ji:best,k:R.plan.mode==='cyc'?best%R.plan.pieces.length:best,rect,y:+connRowY(R,rect.y0+d.hbPx/2).toFixed(2),a:jt.a,b:jt.b};
 }
+/* the pointer between two strokes of one letter: a bar there if the space is open ({hit} = closed, no bar), else null */
+function inLetterCandidate(R,x,y){
+  const row=R.H/2-y*R.ppm,d=R.barD,m=R.plan.pieces?R.plan.pieces.length:0;
+  for(let i=0;i<(R.inst||[]).length;i++){const it=R.inst[i];if(it.rec.ch===' ')continue;
+    for(const o of [0,R.W,-R.W]){const gx=(x+o-it.X)/it.s,gr=Math.round(row-it.Y);
+      if(gx<0||gx>=it.rec.w||!sidesAt(it.rec,gr,gx))continue;
+      const open=ringOpen(R);if(!open)return null;
+      const want=Math.round(row-it.Y-d.hbPx/2),f0=inFit(R,it,gx,want,d,open);
+      if(f0&&f0.closed)return {hit:true,closed:true};
+      const s0=inNearest(R,it,gx,want,d,open);if(s0<0)return {hit:true};
+      const rect=inFit(R,it,gx,s0,d,open),l=R.plan.mode==='cyc'?i%m:i;
+      return {hit:true,l,x:+xOf(it,gx).toFixed(3),rect,y:+connRowY(R,rect.y0+d.hbPx/2).toFixed(2),a:it.rec.ch,b:null};}}
+  return null;
+}
 function placeConn(c){
   const list=(st.conns||[]).slice();
-  let ci=list.findIndex(o=>o.k===c.k);                     /* one connector per gap */
+  let ci=c.l!=null?-1:list.findIndex(o=>o.k===c.k);        /* one connector per gap; inside a letter, open space decides */
   if(ci<0&&list.length>=8){setTool(null);emit('tool',{tool:null,full:true});return;}
-  if(ci<0){list.push({k:c.k,y:c.y});ci=list.length-1;ui.pendingConn={ci,rect:c.rect};set({conns:list});emit('params',{conns:list});}
+  if(ci<0){list.push(c.l!=null?{l:c.l,x:c.x,y:c.y}:{k:c.k,y:c.y});ci=list.length-1;ui.pendingConn={ci,rect:c.rect};set({conns:list});emit('params',{conns:list});}
   setTool(null);emit('tool',{tool:null});
   ui.sel='conn:'+ci;
-  emit('select',{part:'conn',index:ci,bbox:bboxOf(ui.sel),a:c.a,b:c.b});
+  emit('select',{part:'conn',index:ci,bbox:bboxOf(ui.sel),a:c.a,b:c.b,inside:c.l!=null});
 }
 function uiHover(pt){
   if(!ui.interactive)return;
@@ -277,7 +300,7 @@ function uiGizmoUp(g,click){if(click&&!g.dragging&&g.zone!=='drag')g.P.put(g.P.g
 /* the two pieces a connector or an automatic bar joins (a piece is a character, ' ' for a gap bar, 'band' for the band) */
 function partPair(part){
   const k=partKind(part),i=partIdx(part);
-  if(k==='conn'){const pc=RING&&RING.conns?RING.conns[i]:null;return pc?{a:pc.a,b:pc.b}:{};}
+  if(k==='conn'){const pc=RING&&RING.conns?RING.conns[i]:null;return pc?{a:pc.a,b:pc.b,inside:pc.l!=null}:{};}
   if(k==='bar'){const b=autoBarsAt(i)[0];return b?{a:b.a,b:b.b,key:b.key}:{};}
   return {};
 }

@@ -72,9 +72,15 @@ const ids = <T extends readonly { id: string }[]>(list: T) =>
 const stepped = ({ min, max, step }: { min: number; max: number; step: number }) =>
   z.number().min(min).max(max).refine((v) => Math.abs((v - min) / step - Math.round((v - min) / step)) < 1e-6, 'Not a valid step');
 
-/** A bar added between two letters: k is the gap (0 = between the first two letters), y its height in mm from the mid-plane. */
-export const MAX_CONNECTORS = 8; // keeps the design inside Stripe's 500-character metadata values
-const connector = z.strictObject({ k: z.number().int().min(0).max(63), y: z.number().min(-8).max(8) });
+/** A bar the customer adds. Between two pieces: k is the gap (0 = between the first two letters). Inside one letter
+    (bridging two of its strokes where the space between is open, e.g. the arms of a V): l is the piece, x where across it
+    (0 = left ink edge, 1 = right). y is the height in mm from the mid-plane. */
+export const MAX_CONNECTORS = 8;
+const connY = z.number().min(-8).max(8);
+const connector = z.union([
+  z.strictObject({ k: z.number().int().min(0).max(63), y: connY }),
+  z.strictObject({ l: z.number().int().min(0).max(63), x: z.number().min(0).max(1), y: connY }),
+]);
 
 /** Automatic bars the customer removed, each as gap + the two pieces it joined ("3EV"; "~" is the back band), so an
     edited word never loses a bar at a joint the customer hasn't seen. */

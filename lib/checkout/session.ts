@@ -10,17 +10,22 @@ export interface PricedItem {
   unitAmount: number;
 }
 
+/** Stripe metadata values are capped at 500 characters: a longer value is split over `key`, `key_1`, `key_2`, …
+    (lib/orders.ts joins them back). */
+export const META_CHUNK = 490;
+export function putChunked(meta: Record<string, string>, key: string, value: string): void {
+  for (let i = 0, n = 0; i < value.length || n === 0; i += META_CHUNK, n++) meta[n ? `${key}_${n}` : key] = value.slice(i, i + META_CHUNK);
+}
+
 /** Stripe Checkout session parameters for a validated, server-priced bag.
     Each line item and the session metadata carry the full design (ring id + version + parameters), so every
     order can be regenerated exactly — the design opens in the configurator from a ?d= link (lib/share.ts). */
 export function buildCheckoutSession(items: PricedItem[], origin: string): Stripe.Checkout.SessionCreateParams {
   const metadata: Record<string, string> = { items: String(items.length) };
   items.forEach((it, i) => {
-    metadata[`item_${i}`] = JSON.stringify({ ring: `${it.ring.id}@${it.ring.version}`, design: it.design, volumeMm3: Math.round(it.volumeMm3) });
+    putChunked(metadata, `item_${i}`, JSON.stringify({ ring: `${it.ring.id}@${it.ring.version}`, design: it.design, volumeMm3: Math.round(it.volumeMm3) }));
   });
-  for (const [k, val] of Object.entries(metadata)) {
-    if (val.length > 500) throw new Error(`Stripe metadata value too long for ${k}`);
-  }
+  if (Object.keys(metadata).length > 50) throw new Error('Too much design data for one Stripe checkout');
   return {
     mode: 'payment',
     line_items: items.map((it) => {
@@ -34,7 +39,7 @@ export function buildCheckoutSession(items: PricedItem[], origin: string): Strip
           product_data: {
             name: title,
             description: [...(size ? [`Size ${size.label} (${size.also})`] : []), ...details].join(' · '),
-            metadata: { ring: `${it.ring.id}@${it.ring.version}`, design: JSON.stringify(it.design) },
+            metadata: (() => { const m: Record<string, string> = { ring: `${it.ring.id}@${it.ring.version}` }; putChunked(m, 'design', JSON.stringify(it.design)); return m; })(),
           },
         },
       };
@@ -46,5 +51,5 @@ export function buildCheckoutSession(items: PricedItem[], origin: string): Strip
   };
 }
 
-/** Upper bound on items per checkout (also limits the metadata keys Stripe allows). */
+/** Upper bound on items per checkout (with each design in at most two metadata chunks, inside Stripe's 50 keys). */
 export const MAX_ITEMS = 20;

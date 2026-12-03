@@ -177,11 +177,17 @@ function rasterize(g,plan){
   }
   info.joints=analyseJoints(g,plan,inst,W,band);info.inst=inst;
   /* bars (mask channel 2): the customer's connectors first, then the automatic bars at the gaps still open */
-  {const R0={W,H,ppm:g.ppm,plan,joints:info.joints,barD:barDims(g.ppm,cap/g.ppm)};
-    info.conns=placeConns(R0,cx[2]);info.autoBars=placeAutoBars(R0,cx[2]);info.connSpots=connSpots(R0);info.bars=barList(R0);info.barD=R0.barD;}
+  /* then the connectors inside letters, each only into open space (m7) */
+  let R0=null;
+  {R0={W,H,ppm:g.ppm,plan,joints:info.joints,inst,barD:barDims(g.ppm,cap/g.ppm)};
+    info.conns=placeConns(R0,cx[2]);info.autoBars=placeAutoBars(R0,cx[2]);
+    if(plan.mode!=='plain'&&info.conns.some(c=>c.l!=null)){info.occIn=occFromCanvases(cx,W,H);placeInConns(R0,cx[2],info.conns,info.occIn.slice());}
+    info.bars=barList(R0);info.barD=R0.barD;}
   if(st.bevel&&plan.mode!=='plain'){const c1=cx[1];c1.strokeStyle='#fff';c1.lineWidth=2;c1.lineCap='round';c1.lineJoin='round';
     for(const j of info.joints)if(j.seam)for(const run of j.seam)for(const o of [-W,0,W]){c1.beginPath();run.forEach((q,i)=>i?c1.lineTo(q[0]+o,q[1]):c1.moveTo(q[0]+o,q[1]));c1.stroke();}}
   const masks=cx.map(c=>{const d=c.getImageData(0,0,W,H).data;const mk=new Uint8Array(W*H);for(let i=0,j=3;i<W*H;i++,j+=4)mk[i]=d[j]>=128?1:0;return mk;});
+  if(plan.mode!=='plain'){info.occ=occupancy(masks[0],masks[2],masks[3]);R0.occ=info.occ;}
+  info.connSpots=plan.mode==='plain'?0:connSpots(R0);
   return {masks,info};
 }
 function countComponents(masks,W,H){
@@ -572,7 +578,7 @@ async function rebuild(){
     const fields=await sdfAll(masks,W,H,g.ppm); if(!alive){building=false;return;}
     for(let c=0;c<4;c++){const s=fields[c]; if(s) for(let i=0;i<W*H;i++)data[i*4+c]=s[i];}
     RING={data,W,H,ppm:g.ppm,Hs:g.Hs,rmid:g.rmid,rin:g.rin,g,plan,joints:info.joints||[],cap:plan.cap,
-      inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap),conns:info.conns||[],autoBars:info.autoBars||[],bars:info.bars||[],
+      inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap),conns:info.conns||[],autoBars:info.autoBars||[],bars:info.bars||[],occ:info.occ||null,occIn:info.occIn||null,
       barD:info.barD,connSpots:info.connSpots||0};
     gl.bindTexture(gl.TEXTURE_2D,sdfTex);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,W,H,0,gl.RGBA,gl.FLOAT,data);
@@ -587,7 +593,7 @@ async function rebuild(){
     emit('ring',{ok:cc.comps===1,pieces:cc.comps,mode:plan.mode,diameter:g.D,letterHeight:plan.cap/g.ppm,letterScale:letters,
       repeats:plan.n||1,widthScale:plan.mode==='cyc'?plan.s:1,shank:plan.mode==='shank'?info.shankMM:null,
       bandWidth:plan.mode==='shank'?Math.max(6,Math.round(st.shank/100*plan.cap))/g.ppm:null,
-      conns:(info.conns||[]).map(c=>({k:c.k,y:c.y,ok:c.ok,a:c.a,b:c.b,why:c.why})),connSpots:info.connSpots||0,
+      conns:(info.conns||[]).map(c=>c.l!=null?{l:c.l,x:c.x,y:c.y,ok:c.ok,a:c.a,b:null,why:c.why}:{k:c.k,y:c.y,ok:c.ok,a:c.a,b:c.b,why:c.why}),connSpots:info.connSpots||0,
       bars:(info.bars||[]).map(b=>({k:b.k,key:b.key,a:b.a,b:b.b,on:b.on,removed:b.removed,conn:b.conn}))});
     resetAccum();
     if(typeof structureChanged==='function')structureChanged(plan,cc);
@@ -684,9 +690,9 @@ const NUM={uk:[0,30,0.5],width:[4,12,0.5],thick:[1.4,3.2,0.1],shank:[15,100,5],l
 const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing'],lens:['standard','fisheye']};
 const BOOL=['repeat','turn','bars','bevel','heat'];
 const cleanText=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9 &+\-#\/@$]/g,'').slice(0,24);
-/* connectors: at most 8, each {k: gap index, y: mm from the mid-plane} */
-const cleanConns=v=>Array.isArray(v)?v.slice(0,8).filter(c=>c&&Number.isInteger(+c.k)&&+c.k>=0&&+c.k<64&&Number.isFinite(+c.y))
-  .map(c=>({k:+c.k,y:Math.max(-8,Math.min(8,Math.round(+c.y*100)/100))})):null;
+/* connectors: at most 8, each {k: gap index, y: mm from the mid-plane} or, inside a letter, {l: piece index, x: 0..1 across it, y} */
+const cleanConns=v=>Array.isArray(v)?v.slice(0,8).filter(c=>c&&Number.isFinite(+c.y)&&(c.l!=null?Number.isInteger(+c.l)&&+c.l>=0&&+c.l<64&&Number.isFinite(+c.x):Number.isInteger(+c.k)&&+c.k>=0&&+c.k<64))
+  .map(c=>{const y=Math.max(-8,Math.min(8,Math.round(+c.y*100)/100));return c.l!=null?{l:+c.l,x:Math.max(0,Math.min(1,Math.round(+c.x*1000)/1000)),y}:{k:+c.k,y};}):null;
 /* removed automatic bars: gap + the two pieces it joined ("3EV", "6R~"), at most 8 */
 const cleanNoBars=v=>Array.isArray(v)?[...new Set(v.filter(x=>typeof x==='string'&&/^\d{1,2}[A-Z0-9 &+\-#\/@$~]{2}$/.test(x)))].slice(0,8):null;
 const snap=(v,[lo,hi,stp])=>{v=Math.min(hi,Math.max(lo,+v));return +(Math.round((v-lo)/stp)*stp+lo).toFixed(4);};
