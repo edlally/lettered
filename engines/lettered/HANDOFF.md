@@ -9,7 +9,7 @@
 
 **Lettered** is a procedural ring: a visitor types a word and gets a gold/silver/platinum **ring whose band *is* the lettering** (every glyph is a solid 3D letter fused to its neighbours), **path-traced** live in a studio they can orbit and zoom, with a **finite-element "squeeze test" heat-map**, automatic **inset support bars** where letters only barely touch, and a **watertight, castable STL** export (millimetres, 1:1). The owner is a UK bench jeweller who will sell these rings: customers design on the site, the STL goes to a casting company, the owner finishes each ring by hand.
 
-Since 2026-12-02 the engine is **headless** (`engine.js`: `RingEngines.lettered.mount(...)`, driven by `api.set(...)`, reporting through events; §10) and the **website is a Next.js 16 app** around it (`lettered-web/`): the ring fills the window as the page background, a floating frosted panel on the right guides first-time visitors through word → metal → size → review and then shows every option in tabs, with a live price, a bag and a Stripe Checkout route. Lettered is the first of many planned ring types; the site has a ring registry for more (§15.2). **Payments are built but not connected** (no Stripe keys yet) and **prices are placeholders** (§11).
+Since 2026-12-02 the engine is **headless** (`engine.js`: `RingEngines.lettered.mount(...)`, driven by `api.set(...)`, reporting through events; §10) and the **website is a Next.js 16 app** around it (`lettered-web/`): the ring fills the window as the page background, a floating frosted panel on the right shows every option in tabs straight away, with a live price, a bag and a Stripe Checkout route. Lettered is the first of many planned ring types; the site has a ring registry for more (§15.2). **Payments are built but not connected** (no Stripe keys yet) and **prices are placeholders** (§11).
 
 Removed earlier at the owner's request (2026-12-01): the zoom-out street scene and the export cutscene (§6, §9). With the path-tracer seed pinned, the studio render through the new API is **pixel-identical** to the original build and STL exports are **byte-identical** (§14).
 
@@ -22,8 +22,8 @@ lettered-web/                       Next.js 16 site (App Router, TypeScript) —
   app/                              layout (fonts, bag), / (featured ring), /rings/[slug], /checkout/success, globals.css
   app/api/checkout/route.api.ts     POST: re-validates + re-prices the bag, opens Stripe Checkout (server builds only)
   app/api/stripe/webhook/route.api.ts   Stripe webhook (checkout.session.completed → lib/orders.ts)
-  components/configurator/          generic studio shell: canvas, engine bridge, intro, guide/full phases, bag hand-off
-  components/rings/lettered/        Lettered's options panel (guided steps + full panel)
+  components/configurator/          generic studio shell: canvas, engine bridge, panel, bag hand-off
+  components/rings/lettered/        Lettered's options panel
   components/ui, site, bag, engine  controls, header (logo slot + bag), bag drawer, engine loader + API types
   lib/rings/                        ring registry + per-ring definitions (options, zod schema, describe, price, volume bounds)
   lib/studio.ts, share.ts, money.ts, site.ts, checkout/, orders.ts
@@ -68,7 +68,7 @@ Module files keep their old numbers (`m1`, `m7`). The 15 MB sample STL from the 
 
 The page is the studio: the canvas fills the window (`.stage`), the page background behind it is the rendered environment's colour for the current surface (`lib/studio.ts`), and the UI floats over it. Top right: **bag** button and the **logo slot** (placeholder: `components/site/Logo.tsx`). Right side: the frosted **panel** (`--panel-w` 352 px, inset `--edge` from the window edge; under 900 px it becomes a bottom sheet of 50 vh). The engine frames the ring in the space the UI leaves free (insets → lens shift, §5.3). Light glass on Studio/Blush, dark glass on Onyx (`data-tone`).
 
-**Intro:** the engine mounts (fonts, first rebuild), the canvas fades in once ~6 samples exist, the ring is shown alone for 1.5 s, then the panel appears. **Guided steps** (every load; *Skip* jumps ahead): 1 *Your word* (input + suggestion chips) → 2 *Metal* (6 swatches + finish) → 3 *Your ring* (summary, price, Add to bag; "You'll choose your ring size in the bag") → *Explore every option* → the **full panel**. A shared link (`?d=…`, lib/share.ts) skips the guide. There is one lettering style (Block), so there is no style step; `font` stays in the schema (always `archivo`; older links/bags with another font open as Block via zod `.catch`).
+**Intro:** the engine mounts (fonts, first rebuild), the canvas fades in once ~6 samples exist, and the **full panel** appears with it. The guided introduction (word → metal → review, suggestion chips) was **removed completely at the owner's request** (2026-12-03). There is one lettering style (Block), so there is no style step; `font` stays in the schema (always `archivo`; older links/bags with another font open as Block via zod `.catch`).
 
 The full panel has three tabs (sections cascade in per tab):
 

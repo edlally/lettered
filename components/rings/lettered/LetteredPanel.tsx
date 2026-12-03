@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PanelProps, PartCardProps } from '@/components/configurator/types';
 import { PartCardFrame } from '@/components/ui/PartCard';
-import { Chips, Section, Segmented, Slider, Swatches, Toggle } from '@/components/ui/controls';
-import { Guide, type GuideStep } from '@/components/ui/Guide';
+import { Section, Segmented, Slider, Swatches, Toggle } from '@/components/ui/controls';
 import { formatPrice } from '@/lib/money';
 import type { RingInfo } from '@/components/engine/types';
-import { cleanText, FINISHES, FONTS, GAPS, MAX_CONNECTORS, MAX_REMOVED_BARS, METALS, pieceName, RANGES, removeBar, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
+import { cleanText, FINISHES, FONTS, GAPS, MAX_CONNECTORS, MAX_REMOVED_BARS, METALS, pieceName, RANGES, removeBar, TEXT_MAX } from '@/lib/rings/lettered';
 import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
@@ -100,36 +99,6 @@ export function LetteredPanel(p: PanelProps) {
       <div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div>
     </>
   );
-
-  if (p.phase === 'guide') {
-    const next = () => p.setStep(Math.min(2, p.step + 1));
-    const steps: GuideStep[] = [
-      {
-        key: 'word', title: 'Your word', hint: 'A name, a date or initials. Type here, or click the letters on the ring.',
-        body: (<>{word(next)}<Chips items={SUGGESTIONS} onPick={(s) => p.update({ text: s.text, repeat: !!s.repeat })} /></>),
-      },
-      { key: 'metal', title: 'Metal', hint: metal ? metal.label : 'Choose your metal.', body: metals },
-      {
-        key: 'review', title: 'Your ring', hint: 'Made to order, cast and finished by hand.',
-        body: (
-          <div className="review">
-            <dl>
-              <div><dt>Word</dt><dd>{v.text.trim() || 'Plain band'}</dd></div>
-              <div><dt>Metal</dt><dd>{metal?.label}{v.finish !== 'polished' ? `, ${v.finish}` : ''}</dd></div>
-            </dl>
-            {p.ring && !p.ring.ok && <p className="warn">Some letters don’t touch, so this ring would come apart. Set <b>Between words</b> to Touch, or add a connector, when you explore the options.</p>}
-            <div className="buy">
-              <div className={`price${p.pricePending ? ' is-pending' : ''}`}>{p.price != null ? formatPrice(p.price) : '—'}
-                <small>{p.grams != null ? `≈ ${p.grams.toFixed(1)} g` : 'Calculating'}</small></div>
-              <button type="button" className="btn primary" disabled={!p.canBuy || p.adding} onClick={p.onAddToBag}>{p.adding ? 'Adding…' : 'Add to bag'}</button>
-            </div>
-            <p className="fine">You’ll choose your ring size in the bag.</p>
-          </div>
-        ),
-      },
-    ];
-    return <Guide steps={steps} step={p.step} onStep={p.setStep} onFinish={p.finishGuide} onSkip={p.finishGuide} finishLabel="Explore every option" />;
-  }
 
   return <FullPanel {...p} v={v} word={word()} metals={metals} metalLabel={metal?.label ?? ''} />;
 }

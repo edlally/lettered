@@ -5,7 +5,7 @@ A shop where customers design a procedural ring, watch it change live, and buy i
 - **The page is the studio.** The path-traced ring fills the window; a frosted panel floats on the right (a bottom sheet on phones), with the logo slot and bag top right.
 - **Edit the ring itself.** Hover the lettering or the back band to see it outlined; click the letters and type straight onto the ring; click a part for its options (the card glides to wherever it doesn't cover the ring); drag the up/down arrows to change the band width or a connector's height.
 - **Bars and connectors.** Thin joints get a bar inside the ring automatically (the back band counts as a letter for this). Hover any bar, click it and choose *Remove* (or press Delete); Strength › Supports lists removed bars with *Restore*. *Add connector* (on the Lettering card, or Strength › Supports) only works in an open gap, where the two letters don't already hold together by their shape or through a bar: it shows two dashed lines where the bar would land, a click places it, its arrows move it up or down, and Delete removes it. One connector per gap. It also works inside a letter, between two strokes where the space is open to the ring's edge (the arms of a V or U, under an R's bowl), but never in a closed space (inside an O or an A's triangle, or a space a bar has already sealed off). Every bar is at least 1.3 mm thick.
-- **Guided first.** The ring is shown on its own, then the panel walks through word → metal → review, then opens every option in three tabs: Design (word, metal), Strength (stress colours under a chosen force, supports, connectors, proportions), Studio (surface, pose, light, share link, STL).
+- **Every option straight away.** The panel opens with every option in three tabs (the guided introduction was removed): Design (word, metal), Strength (stress colours under a chosen force, supports, connectors, proportions), Studio (surface, pose, light, share link, STL).
 - **Camera.** Focus is always on the ring, with no lag. Zooming and the card's slide are short, so the render starts sharpening again quickly; the fisheye switch still morphs smoothly.
 - **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The ring size is picked under each ring in the bag (UK sizes, with EU and US alongside); checkout waits until every ring has one. The server re-validates and re-prices every design before payment.
 
@@ -40,7 +40,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `b8dd3ac` | | connectors, UK sizes in the bag, autofocus, part card keeps clear of the ring (HDRI lighting was added and then removed at the owner's request) |
 | `25c6312` | | instant focus, quicker zoom, connectors only in open gaps, removable automatic bars, the band treated like a letter for bars |
 | `330d94c` | | connectors inside letters (open spaces only) |
-| latest `main` | | Rotate and Reset view removed |
+| `85e9f52` | | Rotate and Reset view removed |
+| latest `main` | | guided introduction removed: the full panel shows at once |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
@@ -76,8 +77,8 @@ Orders: each Stripe line item and the session metadata carry the ring id, versio
 
 ```
 app/                          pages: / (featured ring), /rings/[slug], /checkout/success; api/ (server builds only: *.api.ts)
-components/configurator/      shared studio shell: canvas, engine bridge, intro, guided → full phases, price, add to bag
-components/rings/lettered/    Lettered's panel (guided steps + full options)
+components/configurator/      shared studio shell: canvas, engine bridge, panel, price, add to bag
+components/rings/lettered/    Lettered's panel
 components/ui, site, bag      controls, header (logo + bag), bag drawer
 lib/rings/                    registry + one definition per ring type: options, zod schema, describe, price, volume bounds
 lib/studio.ts                 studio surfaces, lenses and poses shared by every ring

@@ -28,14 +28,6 @@ export const GAPS = [
   { id: 'close', label: 'Touch' },
 ] as const;
 
-export const SUGGESTIONS = [
-  { text: 'FOREVER', repeat: false },
-  { text: 'LOVE', repeat: true },
-  { text: 'MR & MRS', repeat: false },
-  { text: 'EST 2026', repeat: false },
-  { text: 'BEST FRIEND', repeat: false },
-] as const;
-
 export const TEXT_MAX = 24;
 export const cleanText = (v: string) => v.toUpperCase().replace(/[^A-Z0-9 &+\-#/@$]/g, '').slice(0, TEXT_MAX);
 

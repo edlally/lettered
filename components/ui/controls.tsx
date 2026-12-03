@@ -103,15 +103,3 @@ export function Toggle({ label, hint, checked, onChange }: { label: string; hint
   );
 }
 
-export function Chips({ items, onPick }: { items: readonly { text: string; repeat?: boolean }[]; onPick: (item: { text: string; repeat?: boolean }) => void }) {
-  return (
-    <div className="chips">
-      {items.map((it) => (
-        <button key={it.text} type="button" className="chip" onClick={() => onPick(it)}>
-          {it.text}
-          {it.repeat ? <span aria-label=", repeated"> ↻</span> : null}
-        </button>
-      ))}
-    </div>
-  );
-}

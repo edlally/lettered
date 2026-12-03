@@ -19,9 +19,8 @@ const PANEL_W = 352;
 const SHEET_VH = 0.5;
 const MOBILE_BP = 900;
 /** How long the ring is shown on its own before the options appear. */
-const REVEAL_MS = 1500;
 
-type Phase = 'loading' | 'reveal' | 'guide' | 'full';
+type Phase = 'loading' | 'full';
 type Selection = { part: RingPart; index?: number; pair?: { a: string; b: string } | null; barKey?: string; bbox: BBox | null; nonce: number };
 const isPhone = () => window.innerWidth < MOBILE_BP;
 
@@ -92,7 +91,6 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   const [params, setParams] = useState<Record<string, unknown>>(() => ({ ...def.defaults, ...def.viewDefaults }));
   const [phase, setPhase] = useState<Phase>('loading');
   const [visible, setVisible] = useState(false);
-  const [step, setStep] = useState(0);
   const [ring, setRing] = useState<RingInfo | null>(null);
   const [structure, setStructure] = useState<StructureInfo | null>(null);
   const [analysis, setAnalysis] = useState<AnalysisInfo | null>(null);
@@ -156,7 +154,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         }
         // a null product value means "not chosen yet" (the ring size): the engine draws a preview value but the design keeps null
         setParams((p) => Object.fromEntries(Object.keys(p).map((k) => [k, k in state && p[k] !== null ? state[k] : p[k]])));
-        setPhase('reveal');
+        setPhase('full');
         window.setTimeout(reveal, 900);
         break;
       }
@@ -235,14 +233,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     return () => window.removeEventListener('resize', onResize);
   }, [apiRef, insetsNow]);
 
-  /* intro: ring alone first, then the options */
-  useEffect(() => {
-    if (phase !== 'reveal') return;
-    const t = setTimeout(() => setPhase(sharedRef.current ? 'full' : 'guide'), REVEAL_MS);
-    return () => clearTimeout(t);
-  }, [phase]);
-
-  const uiOn = phase === 'guide' || phase === 'full';
+  const uiOn = phase === 'full';
   useEffect(() => {
     document.documentElement.dataset.ui = uiOn ? 'on' : 'off';
     if (!uiOn) return;
@@ -477,10 +468,6 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       <div className={`panel${uiOn ? ' is-in' : ''}${phase === 'full' ? ' is-full' : ''}`} aria-hidden={!uiOn} inert={!uiOn}>
         {uiOn && (
           <Panel
-            phase={phase === 'full' ? 'full' : 'guide'}
-            step={step}
-            setStep={setStep}
-            finishGuide={() => setPhase('full')}
             params={params}
             update={update}
             ring={ring}

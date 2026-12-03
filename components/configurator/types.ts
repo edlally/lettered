@@ -2,10 +2,6 @@ import type { AnalysisInfo, RingInfo, RingPart, StlEvent, StructureInfo } from '
 
 /** What the shared configurator hands to a ring type's panel. */
 export interface PanelProps {
-  phase: 'guide' | 'full';
-  step: number;
-  setStep: (i: number) => void;
-  finishGuide: () => void;
   params: Record<string, unknown>;
   update: (patch: Record<string, unknown>) => void;
   ring: RingInfo | null;
