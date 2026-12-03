@@ -8,7 +8,7 @@ import { Guide, type GuideStep } from '@/components/ui/Guide';
 import { formatPrice } from '@/lib/money';
 import type { RingInfo } from '@/components/engine/types';
 import { cleanText, FINISHES, FONTS, GAPS, MAX_CONNECTORS, METALS, RANGES, SUGGESTIONS, TEXT_MAX } from '@/lib/rings/lettered';
-import { FOV_RANGE, HDRI_OPTIONS, type LENSES, LIGHTS, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
+import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
 type Conn = { k: number; y: number };
@@ -17,7 +17,7 @@ type LetteredParams = {
   text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; uk: number | null; width: number; thick: number; shank: number;
   metal: Id<typeof METALS>; finish: Id<typeof FINISHES>; bars: boolean; bevel: boolean; conns: Conn[];
   surface: SurfaceId; pose: Id<typeof POSES>; exposure: number; turn: boolean; heat: boolean; load: number;
-  lens: Id<typeof LENSES>; fov: number; light: Id<typeof LIGHTS>; hdri: string; hdriRot: number;
+  lens: Id<typeof LENSES>; fov: number;
 };
 
 const mm = (x: number) => `${x.toFixed(1)} mm`;
@@ -255,23 +255,6 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
             <span>Pose</span>
             <Segmented label="Pose" options={POSES} value={v.pose} onChange={(pose) => p.update({ pose })} />
           </div>
-          {HDRI_OPTIONS.length > 0 && (
-            <div className="row-label">
-              <span>Lighting</span>
-              <Segmented label="Lighting" options={LIGHTS} value={v.light} onChange={(light) => p.update({ light })} />
-            </div>
-          )}
-          {v.light === 'hdri' && HDRI_OPTIONS.length > 1 && (
-            <div className="row-label">
-              <span>Environment</span>
-              <select className="mini-select" value={v.hdri} onChange={(e) => p.update({ hdri: e.target.value })} aria-label="Environment image">
-                {HDRI_OPTIONS.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
-              </select>
-            </div>
-          )}
-          {v.light === 'hdri' && HDRI_OPTIONS.length > 0 && (
-            <Slider label="Light direction" min={0} max={359} step={1} value={v.hdriRot} onChange={(hdriRot) => p.update({ hdriRot })} display={`${v.hdriRot}°`} />
-          )}
           <Slider label="Light" min={0.4} max={2.2} step={0.05} value={v.exposure} onChange={(exposure) => p.update({ exposure })} display={`${v.exposure.toFixed(2)}×`} />
         </Section>)}
 

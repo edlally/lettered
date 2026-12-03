@@ -37,8 +37,6 @@ export interface EngineEvents {
   interact: { kind: 'pointer' | 'zoom' };
   hover: { part: RingPart | null };
   select: { part: RingPart | null; index?: number; bbox?: BBox | null; caret?: number | null; a?: string; b?: string };
-  /** the environment image (HDRI) loading state */
-  hdri: { state: 'none' | 'loading' | 'ready' | 'error'; url?: string; width?: number; height?: number; message?: string };
   /** the placing tool turned on or off (full: no room for another connector) */
   tool: { tool: 'connector' | null; full?: boolean };
   /** a parameter the engine changed itself (e.g. band width from the gumball) */

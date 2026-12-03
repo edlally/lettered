@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { RingDefinition } from './types';
-import { LIGHT_DEFAULTS } from '../studio';
 
 /* Option catalogues. The ids must match the engine's (engines/lettered/engine.js: FONTS, METALS, FINISH);
    checkCatalog below reports drift in the browser console. */
@@ -138,7 +137,7 @@ export const lettered: RingDefinition<LetteredDesign> = {
   tagline: 'Rings built from the letters themselves',
   engine: 'lettered.js',
   defaults: LETTERED_DEFAULTS,
-  viewDefaults: { surface: 'studio', pose: 'lying', exposure: 1, turn: false, heat: false, load: 20, lens: 'standard', fov: 170, ...LIGHT_DEFAULTS },
+  viewDefaults: { surface: 'studio', pose: 'lying', exposure: 1, turn: false, heat: false, load: 20, lens: 'standard', fov: 170 },
   schema: letteredSchema,
   designKeys: ['text', 'repeat', 'font', 'gap', 'uk', 'width', 'thick', 'shank', 'metal', 'finish', 'bars', 'bevel', 'conns'],
   migrate,

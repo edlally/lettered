@@ -27,7 +27,7 @@ async function loadFonts(){
 /* ---------------------------------------------------------------- state */
 const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,
   metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,turn:false,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
-  conns:[],light:'studio',hdri:'',hdriRot:0};
+  conns:[]};
 /* UK (BS 6820) ring sizes: A = 0, B = 1, ... in half-size steps; inside circumference 37.5 mm + 1.25 mm a size */
 const ukDiameter=k=>(37.5+1.25*k)/Math.PI;
 const usToUk=us=>Math.round(((11.63+0.8128*us)*Math.PI-37.5)/1.25*2)/2;
@@ -278,7 +278,6 @@ uniform sampler2D uStress;
 uniform vec3 uF0; uniform float uRough;
 uniform vec3 uFloorAlb; uniform float uFloorRough;
 uniform vec3 uBgLo,uBgHi,uAmb; uniform float uEnvI;
-uniform sampler2D uHdri; uniform float uHdriOn,uHdriI,uHdriRot;
 out vec4 outc;
 const float PI=3.14159265359;
 uint rs;
@@ -332,7 +331,7 @@ float rectL(vec3 d,vec3 c,vec3 up,vec2 hf,float soft){
   vec2 p=vec2(dot(d,t),dot(d,b))/z; vec2 q=abs(p)-hf; float m=max(q.x,q.y);
   return 1.0-smoothstep(-soft,soft,m);
 }
-vec3 envStudio(vec3 d){
+vec3 envMap(vec3 d){
   vec3 col=uAmb*(0.55+0.45*smoothstep(-0.3,0.9,d.y));
   col+=vec3(1.0,0.97,0.92)*7.0*rectL(d,normalize(vec3(0.0,1.0,0.12)),vec3(0,0,1),vec2(0.85,0.55),0.18);
   col+=vec3(1.0,0.95,0.88)*9.0*rectL(d,normalize(vec3(-0.85,0.55,0.8)),vec3(0,1,0),vec2(0.40,0.65),0.12);
@@ -340,11 +339,6 @@ vec3 envStudio(vec3 d){
   col+=vec3(1.0,1.0,1.0)*8.0*rectL(d,normalize(vec3(0.1,0.30,-1.0)),vec3(0,1,0),vec2(0.95,0.12),0.08);
   col+=vec3(1.0,0.98,0.95)*2.2*rectL(d,normalize(vec3(0.15,0.12,1.0)),vec3(0,1,0),vec2(1.2,0.16),0.10);
   return col*uEnvI;
-}
-/* an HDRI (equirectangular, m9) replaces the studio lights when loaded; the backdrop behind the ring stays the studio */
-vec3 envMap(vec3 d){
-  if(uHdriOn>0.5){vec2 uv=vec2(atan(d.x,-d.z)*(0.5/PI)+0.5+uHdriRot,acos(clamp(d.y,-1.0,1.0))*(1.0/PI));return textureLod(uHdri,uv,0.5).rgb*uHdriI;}
-  return envStudio(d);
 }
 vec3 bgPrimary(vec3 rd){return mix(uBgLo,uBgHi,smoothstep(-0.25,0.55,rd.y));}
 /* --------------------------------- sampling --------------------------------- */
@@ -627,8 +621,6 @@ function renderPass(){
   setU(P,'uFishMix',fishMix);setU(P,'uFogD',fishMix>0?lerp(650,240,fishMix):650);   /* fisheye: floor melts into the backdrop sooner, like a studio sweep */
   setU(P,'uRmid',ringInfo.rmid);setU(P,'uHalfT',ringInfo.halfT);setU(P,'uStripH',ringInfo.Hs);setU(P,'uRR',Math.min(0.34,st.thick*0.19));setU(P,'uStep',Math.min(0.4,st.thick*0.2));setU(P,'uBarT',barT());setU(P,'uGrvD',grvD());
   setU(P,'uHeat',st.heat?1:0);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,stressTex);gl.uniform1i(P.uStress,2);
-  gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,HDRI.tex);gl.uniform1i(P.uHdri,3);
-  setU(P,'uHdriOn',hdriOn()?1:0);setU(P,'uHdriI',HDRI.scale*sf.envI);setU(P,'uHdriRot',st.hdriRot/360);
   setU(P,'uBoundR',ringInfo.boundR||ringInfo.rout+0.4);setU(P,'uBoundH',ringInfo.boundH);setU(P,'uCy',ringInfo.cy);setU(P,'uStanding',ringInfo.standing);
   setU(P,'uF0',mt.f0);setU(P,'uRough',FINISH[st.finish].r);
   setU(P,'uFloorAlb',sf.alb);setU(P,'uFloorRough',sf.rough);setU(P,'uBgLo',sf.lo);setU(P,'uBgHi',sf.hi);setU(P,'uAmb',sf.amb);setU(P,'uEnvI',sf.envI);
@@ -692,8 +684,8 @@ canvas.addEventListener('wheel',e=>{e.preventDefault();zoomGesture();const dy=e.
 const ro=new ResizeObserver(()=>{rw=0;sizeTargets();if(!userZoomed&&RING)cam.dgoal=homeDist();});ro.observe(canvas);
 
 /* ---------------------------------------------------------------------- API */
-const NUM={hdriRot:[0,360,1],uk:[0,30,0.5],width:[4,12,0.5],thick:[1.4,3.2,0.1],shank:[15,100,5],load:[5,80,5],exposure:[0.4,2.2,0.05],dof:[0,1.5,0.05],fov:[120,180,5]};
-const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing'],lens:['standard','fisheye'],light:['studio','hdri']};
+const NUM={uk:[0,30,0.5],width:[4,12,0.5],thick:[1.4,3.2,0.1],shank:[15,100,5],load:[5,80,5],exposure:[0.4,2.2,0.05],dof:[0,1.5,0.05],fov:[120,180,5]};
+const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing'],lens:['standard','fisheye']};
 const BOOL=['repeat','turn','bars','bevel','heat'];
 const cleanText=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9 &+\-#\/@$]/g,'').slice(0,24);
 /* connectors: at most 8, each {k: gap index, y: mm from the mid-plane} */
@@ -702,7 +694,7 @@ const cleanConns=v=>Array.isArray(v)?v.slice(0,8).filter(c=>c&&Number.isInteger(
 const snap=(v,[lo,hi,stp])=>{v=Math.min(hi,Math.max(lo,+v));return +(Math.round((v-lo)/stp)*stp+lo).toFixed(4);};
 /* write a patch into st; returns what has to happen next (geometry delay, pose change, …) */
 function applyPatch(patch){
-  const r={geo:-1,pose:false,stress:false,accum:false,turn:false,lens:false,hdri:false};
+  const r={geo:-1,pose:false,stress:false,accum:false,turn:false,lens:false};
   for(let [k,v] of Object.entries(patch||{})){
     let nv;
     if(k==='us'){if(patch.uk!=null||!Number.isFinite(+v))continue;k='uk';v=usToUk(+v);}   /* older pages sent US sizes */
@@ -711,7 +703,6 @@ function applyPatch(patch){
     else if(ENUM[k]){if(!ENUM[k].includes(v))continue;nv=v;}
     else if(BOOL.includes(k))nv=!!v;
     else if(k==='conns'){nv=cleanConns(v);if(!nv||JSON.stringify(nv)===JSON.stringify(st.conns))continue;}
-    else if(k==='hdri'){if(v!=null&&typeof v!=='string')continue;nv=String(v||'').slice(0,1000);}
     else continue;
     if(st[k]===nv)continue;
     st[k]=nv;
@@ -722,7 +713,6 @@ function applyPatch(patch){
     else if(k==='metal'||k==='load'){r.stress=true;r.accum=true;}
     else if(k==='turn')r.turn=true;
     else if(k==='lens'||k==='fov')r.lens=true;
-    else if(k==='hdri')r.hdri=true;
     else r.accum=true;                                   /* finish, surface, exposure, dof, heat */
   }
   return r;
@@ -733,7 +723,6 @@ function set(patch){
   if(r.pose){userZoomed=false;clearTimeout(rbTimer);rebuild().then(()=>defaultView());}
   else if(r.geo>=0)scheduleRebuild(r.geo);
   if(r.stress&&typeof applyStress==='function')applyStress();
-  if(r.hdri)loadHdri(st.hdri);
   if(r.lens){userZoomed=false;if(RING)cam.dgoal=homeDist();}
   if(r.accum||r.turn||r.lens)resetAccum();
   return Object.assign({},st);
@@ -760,7 +749,6 @@ function dispose(){
   if(ui.ctx){ui.ctx.setTransform(1,0,0,1,0,0);ui.ctx.clearRect(0,0,ui.overlay.width,ui.overlay.height);}canvas.style.cursor='';
   if(typeof FEM_STATE!=='undefined'){clearTimeout(FEM_STATE.timer);if(FEM_STATE.worker){FEM_STATE.worker.terminate();FEM_STATE.worker=null;}}
   if(SDFW.pool){SDFW.pool.forEach(w=>w.terminate());SDFW.pool=null;}SDFW.ok=false;
-  HDRI.token++;if(HDRI.tex){gl.deleteTexture(HDRI.tex);HDRI.tex=null;}
   if(window.__lettered&&window.__lettered.api===api)delete window.__lettered;
   host={on:null};
 }
@@ -780,9 +768,8 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
 
 /* --------------------------------------------------------------------- boot */
 applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
-if(st.hdri)loadHdri(st.hdri);
 if(host.overlay&&host.overlay.getContext){ui.overlay=host.overlay;ui.ctx=host.overlay.getContext('2d');}
-window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;snapFocus();if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),get ui(){return ui},get af(){return af},get hdri(){return HDRI},project:p=>project(p),caretX:c=>caretX(c)};
+window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;snapFocus();if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),get ui(){return ui},get af(){return af},project:p=>project(p),caretX:c=>caretX(c)};
 mounted=true;
 (async()=>{
   await fontsReady(); if(!alive)return;
