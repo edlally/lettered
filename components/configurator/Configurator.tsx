@@ -447,7 +447,6 @@ export function Configurator({ ringId }: { ringId: RingId }) {
 
   const slug = String(params.text ?? '').trim().replace(/[^A-Z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'ring';
   const actions = useMemo(() => ({
-    resetView: () => apiRef.current?.resetView(),
     saveImage: async () => {
       const blob = await apiRef.current?.snapshot();
       if (!blob) return;
@@ -542,8 +541,6 @@ export function Configurator({ ringId }: { ringId: RingId }) {
               <button key={l.id} type="button" role="radio" aria-checked={params.lens === l.id} className={params.lens === l.id ? 'on' : ''} onClick={() => update({ lens: l.id })}>{l.label}</button>
             ))}
           </div>
-          <button type="button" className={`vb-btn${params.turn ? ' on' : ''}`} aria-pressed={!!params.turn} onClick={() => update({ turn: !params.turn })}>Rotate</button>
-          <button type="button" className="vb-btn" onClick={actions.resetView}>Reset view</button>
         </div>
       )}
 

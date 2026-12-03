@@ -383,8 +383,5 @@ h1, h2, h3, p { margin: 0; }
 }
 .viewbar .seg { border-radius: 999px; }
 .viewbar .seg button { border-radius: 999px; padding: 7px 14px; }
-.vb-btn { border: 0; background: transparent; color: var(--ink-2); font-size: 12.5px; padding: 8px 12px; border-radius: 999px; }
-.vb-btn:hover { background: var(--fill); }
-.vb-btn.on { background: var(--seg-on); color: var(--ink); }
 .hint { bottom: 76px; }
-@media (max-width: 899px) { .viewbar { left: 50%; bottom: calc(50dvh + 22px); } .viewbar .vb-btn:last-child { display: none; } .hint { bottom: calc(50dvh + 76px); } .tabs { margin: 4px 14px 0; } }
+@media (max-width: 899px) { .viewbar { left: 50%; bottom: calc(50dvh + 22px); } .hint { bottom: calc(50dvh + 76px); } .tabs { margin: 4px 14px 0; } }

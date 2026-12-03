@@ -70,7 +70,6 @@ export interface RingEngineApi {
   /** screen boxes (CSS px) of the whole ring and of the selected part */
   layout(): { ring: BBox | null; part: BBox | null };
   setOverlayStyle(s: Partial<{ line: string; wall: string; ink: string; halo: string; accent: string; label: string; labelBg: string; font: string }>): void;
-  resetView(): void;
   snapshot(o?: { size?: number; type?: string; quality?: number; crop?: number }): Promise<Blob | null>;
   exportSTL(quality: number): Promise<StlStats | null>;
   saveSTLAgain(): Promise<Delivery>;

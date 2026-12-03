@@ -26,7 +26,7 @@ async function loadFonts(){
 }
 /* ---------------------------------------------------------------- state */
 const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,
-  metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,turn:false,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
+  metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
   conns:[],noBars:[]};
 /* UK (BS 6820) ring sizes: A = 0, B = 1, ... in half-size steps; inside circumference 37.5 mm + 1.25 mm a size */
 const ukDiameter=k=>(37.5+1.25*k)/Math.PI;
@@ -559,7 +559,7 @@ function resetAccum(){count=0;}
 function sizeTargets(){
   const cw=canvas.clientWidth, ch=canvas.clientHeight;
   const dpr=Math.min(window.devicePixelRatio||1,1.5);
-  let sc=(draft||st.turn)?0.5:1; sc*=dpr;
+  let sc=draft?0.5:1; sc*=dpr;
   let w=Math.max(64,Math.round(cw*sc)), h=Math.max(64,Math.round(ch*sc));
   const maxPx=1.9e6; if(w*h>maxPx){const k=Math.sqrt(maxPx/(w*h));w=Math.round(w*k);h=Math.round(h*k);}
   if(w===rw&&h===rh)return; rw=w;rh=h; canvas.width=w;canvas.height=h;
@@ -614,7 +614,7 @@ function renderPass(){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,sdfTex);gl.uniform1i(P.uSDF,0);
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,targets[cur].tex);gl.uniform1i(P.uPrev,1);
   gl.uniform2f(P.uRes,rw,rh);gl.uniform1f(P.uCount,count);gl.uniform1ui(P.uSeed,(count*2654435761+((Math.random()*4294967295)>>>0))>>>0);
-  gl.uniform1i(P.uMaxB,(draft||st.turn)?5:7);
+  gl.uniform1i(P.uMaxB,draft?5:7);
   setU(P,'uCam',pos);setU(P,'uRight',r);setU(P,'uUp',up);setU(P,'uFwd',f);
   setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',Math.max(1,cam.dist));
   if(fishMix>0){const g=fishGeom();setU(P,'uFishF',g.f);setU(P,'uFishEdge',g.edge);setU(P,'uAperture',st.dof*(cam.dist/90)*lerp(1,g.f*Math.tan(0.2),fishMix));}
@@ -644,13 +644,12 @@ function frame(now){
     cam.dist=Math.abs(Math.log(cam.dgoal/cam.dist))<0.004?cam.dgoal:Math.exp(lerp(Math.log(cam.dist),Math.log(cam.dgoal),1-Math.exp(-dt*24)));
     resetAccum();bump();
   }
-  if(st.turn&&!interacting){cam.az+=dt*0.35;resetAccum();}
   const fishGoal=st.lens==='fisheye'?1:0;
   if(fishMix!==fishGoal){fishMix+=(fishGoal-fishMix)*(1-Math.exp(-dt*5));if(Math.abs(fishGoal-fishMix)<1e-3)fishMix=fishGoal;resetAccum();bump();}
   if(count<maxSamples){
     dtAcc+=dt*1000;dtN++;
     if(dtN>=12){const a=dtAcc/dtN;dtAcc=0;dtN=0;if(a<19&&passes<10)passes++;else if(a>30&&passes>1)passes--;}
-    const np=(draft||st.turn)?1:passes;
+    const np=draft?1:passes;
     for(let i=0;i<np&&count<maxSamples;i++)renderPass();
     displayPT();
   }
@@ -688,7 +687,7 @@ const ro=new ResizeObserver(()=>{rw=0;sizeTargets();if(!userZoomed&&RING)cam.dgo
 /* ---------------------------------------------------------------------- API */
 const NUM={uk:[0,30,0.5],width:[4,12,0.5],thick:[1.4,3.2,0.1],shank:[15,100,5],load:[5,80,5],exposure:[0.4,2.2,0.05],dof:[0,1.5,0.05],fov:[120,180,5]};
 const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing'],lens:['standard','fisheye']};
-const BOOL=['repeat','turn','bars','bevel','heat'];
+const BOOL=['repeat','bars','bevel','heat'];
 const cleanText=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9 &+\-#\/@$]/g,'').slice(0,24);
 /* connectors: at most 8, each {k: gap index, y: mm from the mid-plane} or, inside a letter, {l: piece index, x: 0..1 across it, y} */
 const cleanConns=v=>Array.isArray(v)?v.slice(0,8).filter(c=>c&&Number.isFinite(+c.y)&&(c.l!=null?Number.isInteger(+c.l)&&+c.l>=0&&+c.l<64&&Number.isFinite(+c.x):Number.isInteger(+c.k)&&+c.k>=0&&+c.k<64))
@@ -698,7 +697,7 @@ const cleanNoBars=v=>Array.isArray(v)?[...new Set(v.filter(x=>typeof x==='string
 const snap=(v,[lo,hi,stp])=>{v=Math.min(hi,Math.max(lo,+v));return +(Math.round((v-lo)/stp)*stp+lo).toFixed(4);};
 /* write a patch into st; returns what has to happen next (geometry delay, pose change, …) */
 function applyPatch(patch){
-  const r={geo:-1,pose:false,stress:false,accum:false,turn:false,lens:false};
+  const r={geo:-1,pose:false,stress:false,accum:false,lens:false};
   for(let [k,v] of Object.entries(patch||{})){
     let nv;
     if(k==='us'){if(patch.uk!=null||!Number.isFinite(+v))continue;k='uk';v=usToUk(+v);}   /* older pages sent US sizes */
@@ -716,7 +715,6 @@ function applyPatch(patch){
     else if(k==='repeat'||k==='font'||k==='gap'||k==='bars'||k==='bevel'||k==='conns'||k==='noBars')r.geo=r.geo<0?10:Math.min(r.geo,10);
     else if(k==='pose')r.pose=true;
     else if(k==='metal'||k==='load'){r.stress=true;r.accum=true;}
-    else if(k==='turn')r.turn=true;
     else if(k==='lens'||k==='fov')r.lens=true;
     else r.accum=true;                                   /* finish, surface, exposure, dof, heat */
   }
@@ -724,12 +722,11 @@ function applyPatch(patch){
 }
 function set(patch){
   const r=applyPatch(patch);
-  if(r.turn){rw=0;sizeTargets();}
   if(r.pose){userZoomed=false;clearTimeout(rbTimer);rebuild().then(()=>defaultView());}
   else if(r.geo>=0)scheduleRebuild(r.geo);
   if(r.stress&&typeof applyStress==='function')applyStress();
   if(r.lens){userZoomed=false;if(RING)cam.dgoal=homeDist();}
-  if(r.accum||r.turn||r.lens)resetAccum();
+  if(r.accum||r.lens)resetAccum();
   return Object.assign({},st);
 }
 function setInsets(o,opt){
@@ -767,7 +764,6 @@ function select(part,index){ui.sel=part==='letters'||part==='band'?part:part==='
   :part==='bar'&&RING&&(RING.autoBars||[]).some(b=>b.k===index)?'bar:'+index:null;if(ui.sel!=='letters')ui.edit=null;return ui.sel?bboxOf(ui.sel):null;}
 const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),setInsets,
   setInteractive,setEditing,select,setTool,layout,setOverlayStyle:o=>{Object.assign(ui.style,o||{});},
-  resetView:()=>{userZoomed=false;defaultView(true);},
   snapshot,exportSTL,saveSTLAgain:()=>deliverSTL(),
   catalog:()=>({fonts:Object.keys(FONTS).map(k=>({id:k,label:FONTS[k].label,family:`RF-${k}`})),metals:Object.keys(METALS),finishes:Object.keys(FINISH),surfaces:Object.keys(SURF)}),
   dispose};

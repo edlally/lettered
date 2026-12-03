@@ -23,7 +23,6 @@ export interface PanelProps {
   tool: string | null;
   setTool: (tool: 'connector' | null) => void;
   actions: {
-    resetView: () => void;
     saveImage: () => void;
     downloadSTL: (quality: number) => void;
     copyLink: () => void;

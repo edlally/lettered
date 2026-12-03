@@ -16,7 +16,7 @@ type Conn = { k: number; y: number } | { l: number; x: number; y: number };
 type LetteredParams = {
   text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; uk: number | null; width: number; thick: number; shank: number;
   metal: Id<typeof METALS>; finish: Id<typeof FINISHES>; bars: boolean; bevel: boolean; conns: Conn[]; noBars: string[];
-  surface: SurfaceId; pose: Id<typeof POSES>; exposure: number; turn: boolean; heat: boolean; load: number;
+  surface: SurfaceId; pose: Id<typeof POSES>; exposure: number; heat: boolean; load: number;
   lens: Id<typeof LENSES>; fov: number;
 };
 

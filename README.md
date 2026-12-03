@@ -39,7 +39,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `82b24db` | | Strength tab, faster stress preview, band-width gumball, Block lettering only |
 | `b8dd3ac` | | connectors, UK sizes in the bag, autofocus, part card keeps clear of the ring (HDRI lighting was added and then removed at the owner's request) |
 | `25c6312` | | instant focus, quicker zoom, connectors only in open gaps, removable automatic bars, the band treated like a letter for bars |
-| latest `main` | | connectors inside letters (open spaces only) |
+| `330d94c` | | connectors inside letters (open spaces only) |
+| latest `main` | | Rotate and Reset view removed |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
