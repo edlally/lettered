@@ -137,7 +137,8 @@ export const letteredSchema = z.strictObject({
 export type LetteredDesign = z.infer<typeof letteredSchema>;
 
 export const LETTERED_DEFAULTS: LetteredDesign = {
-  text: 'FOREVER', repeat: false, font: 'archivo', gap: 'low', uk: null, width: 7, thick: 1.8, shank: 45, bandFit: true, /* on by default (owner, 2026-12-04); old links and bags keep theirs */
+  /* SOFT at 5 mm letter height (owner, 2026-12-04). bandFit on by default (owner, 2026-12-04); old links and bags keep theirs */
+  text: 'SOFT', repeat: false, font: 'archivo', gap: 'low', uk: null, width: 5, thick: 1.8, shank: 45, bandFit: true,
   metal: 'yellow18', finish: 'polished', bars: true, bevel: true, conns: [], noBars: [],
 };
 
