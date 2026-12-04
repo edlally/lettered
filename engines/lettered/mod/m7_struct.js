@@ -312,9 +312,12 @@ function barList(R){
       why:jt.needWhy,strain:+(jt.strain||0).toFixed(2),y:+connRowY(R,(jt.bar.y0+jt.bar.y1)/2).toFixed(2)});});
   return out;
 }
-/* gap ji is open for a connector: weak (the pieces don't join by their shape) and no automatic bar drawn. It may already
-   hold connectors: another goes in where it keeps clear of them. */
-const gapOpen=(R,ji)=>{const jt=R.joints[ji];return !!(jt&&jt.weak&&!jt.barOn);};
+/* gap ji can take a connector: weak (the pieces don't join by their shape). An automatic bar there doesn't stop it: the
+   customer's bar takes its place (placeConns before placeAutoBars), and the automatic one comes back if theirs is
+   removed. Owner, 2026-12-04: "some times I cant put a bar between 'L' and the next letter. L's usually need a bar"
+   (the stress check had put an automatic bar there, which used to close the gap to connectors). It may already hold
+   connectors: another goes in where it keeps clear of them. */
+const gapOpen=(R,ji)=>{const jt=R.joints[ji];return !!(jt&&jt.weak);};
 /* how many places could take a connector now: open gaps between pieces, plus letters with an open space inside */
 function connSpots(R){let n=0;
   for(let k=0;k<connGapCount(R);k++)if(gapOpen(R,k)&&connCanFit(R,k,gapBusy(R,k,-1)))n++;

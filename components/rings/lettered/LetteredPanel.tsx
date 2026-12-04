@@ -40,8 +40,7 @@ const SEC_TAB: Record<string, TabId> = {
 function connBlock(v: LetteredParams, r: RingInfo | null): string | null {
   if (v.conns.length >= MAX_CONNECTORS) return '';   // at the limit: the button just greys out (the owner had the message removed)
   if (r && !r.connSpots) {
-    return r.bars?.some((b) => b.on) ? 'Every open gap already has a bar. Click a bar on the ring to remove it, then place your own.'
-      : 'Every gap is already joined and no letter has an open space for a bar.';
+    return 'Every gap is already joined and no letter has an open space for a bar.';   // a gap with an automatic bar still takes one (it replaces the bar)
   }
   return null;
 }

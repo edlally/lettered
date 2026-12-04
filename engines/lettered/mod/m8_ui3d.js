@@ -261,13 +261,19 @@ function ringPointAt(x,y){
   return null;
 }
 /* where a connector would land for the pointer at pt: the nearest gap, at the nearest height where one fits clear of
-   the connectors already there. Only an open gap takes one (gapOpen, m7): the pieces don't join by their shape, and no
-   automatic bar closes it. */
+   the connectors already there. Only a thin gap takes one (gapOpen, m7): the pieces don't join by their shape (an
+   automatic bar there is replaced by the customer's). */
 function connCandidate(pt){
   const R=RING;if(!R||!R.barD||!pt||R.plan.mode==='plain')return null;const h=ringPointAt(pt[0],pt[1]);if(!h)return null;
   const x=h.u*R.W,d=R.barD,J=R.joints;let best=-1,bd=1e9;
   const inside=inLetterCandidate(R,x,h.y);if(inside)return inside;
-  for(let i=0;i<J.length;i++){const dx=Math.abs((((x-J[i].x)%R.W)+R.W*1.5)%R.W-R.W/2);if(dx<bd){bd=dx;best=i;}}
+  /* the gap whose open space the pointer is in (between A's right edge and B's left edge on the pointer's row) wins;
+     otherwise the gap nearest to where the pieces touch. For an L the touch is at the tip of its foot, so the open
+     space above the foot, near the upright, used to fall to the joint before the L (often solid: blocked) */
+  const row=R.H/2-h.y*R.ppm;
+  for(let i=0;i<J.length&&best<0;i++){const rs=J[i].rows;if(!rs)continue;const r=Math.round(row-rs.Y);if(r<0||r>=rs.h||!rs.ok[r])continue;
+    for(const o of [0,R.W,-R.W]){const xx=x+o;if(xx>=rs.xa[r]-0.15*R.ppm&&xx<=rs.xb[r]+0.15*R.ppm&&rs.xb[r]-rs.xa[r]>0.75){best=i;bd=0;break;}}}
+  if(best<0)for(let i=0;i<J.length;i++){const dx=Math.abs((((x-J[i].x)%R.W)+R.W*1.5)%R.W-R.W/2);if(dx<bd){bd=dx;best=i;}}
   if(best<0||bd>0.8*R.cap||!J[best].rows||!gapOpen(R,best))return {hit:true};
   const jt=J[best],s0=connNearest(jt,Math.round(R.H/2-h.y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap,gapBusy(R,best,-1));if(s0<0)return {hit:true};
   const rect=connFit(jt,s0,d,R.plan.cap);

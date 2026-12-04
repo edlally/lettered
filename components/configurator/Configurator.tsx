@@ -329,6 +329,10 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     editRef.current?.blur();
     // closing a part's card (×, Esc, a click off the ring) brings back a minimised panel (owner, 2026-12-04)
     if (selectionRef.current && minRef.current) setMinimised(false);
+    // and ends a connector tool it started (Add connector on the card): otherwise the tool stayed on with no card and
+    // the cursor stayed "not allowed" over the ring (owner, 2026-12-04)
+    apiRef.current?.setTool(null);
+    setToolState(null);
     setSelection(null);
     setEditing(false);
   }, [apiRef]);

@@ -55,7 +55,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `b70586c` | | no size note before a size is chosen |
 | `c015f17` | | no "thin joints are reinforced" note and no Supports heading in the Strength tab; "Letter connectors" label in black; band toggle renamed "Fit band to letters" |
 | `77be397` | | shorter connector tool hint |
-| latest `main` | | Fit band to letters on by default |
+| `6cf34d3` | | Fit band to letters on by default |
+| latest `main` | | connector fixes: closing a card ends the connector tool (no stuck blocked cursor); a bar can go after an L (or anywhere) even where an automatic bar sits, and pointing into a gap's open space picks that gap |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
