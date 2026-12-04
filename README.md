@@ -50,7 +50,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `cb4499d` | | the Lettering / Band card moves further from the ring as you zoom out, for balance |
 | `4b2d9a9` | | the Lettering / Band card prefers the left of the screen |
 | `4ff1e04` | | one at a time: the Lettering / Band card tucks the panel away, closing it brings the panel back |
-| latest `main` | | silver first in the metal colours (the page still opens on 18ct yellow gold) |
+| `8461def` | | silver first in the metal colours (the page still opens on 18ct yellow gold) |
+| latest `main` | | size note shortened in the Design tab |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 

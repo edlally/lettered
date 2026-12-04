@@ -76,7 +76,7 @@ function SizePicker({ uk, onChange }: { uk: number | null; onChange: (uk: number
           {SIZE_OPTIONS.map((o) => <option key={o.value} value={String(o.value)}>{`UK ${o.label}  ·  ${o.also}  ·  ${o.diameter}`}</option>)}
         </select>
       </div>
-      <p className="note">{uk == null ? 'UK, EU and US sizes, with the inside diameter. Measure a ring that fits across the inside. You can also choose in the bag.'
+      <p className="note">{uk == null ? 'UK, EU and US sizes, with the inside diameter.'
         : 'UK · EU · US size · inside diameter.'}</p>
     </>
   );
