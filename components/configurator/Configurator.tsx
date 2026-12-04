@@ -43,11 +43,15 @@ function cardSpot(ring: BBox | null, part: BBox | null, w: number, h: number, pr
   const cx = (x: number) => Math.max(minX, Math.min(maxX, x)), cy = (y: number) => Math.max(minY, Math.min(maxY, y));
   if (!ring) return { left: minX, top: cy(96), side: 'none' };
   const focus = part ?? ring, fx = (focus.x0 + focus.x1) / 2, fy = (focus.y0 + focus.y1) / 2;
+  /* beside the ring the card sits halfway across the room between the ring and the edge (as far from the ring as from
+     the edge, never closer than CARD_GAP): the smaller the ring on screen, the wider the gap, so a zoomed-out ring and
+     its card stay balanced (owner, 2026-12-04) */
+  const gap = (room: number, size: number) => Math.max(CARD_GAP, (room - size) / 2);
   const opts: Spot[] = [
-    { side: 'right', left: cx(ring.x1 + CARD_GAP), top: cy(fy - h / 2) },
-    { side: 'left', left: cx(ring.x0 - CARD_GAP - w), top: cy(fy - h / 2) },
-    { side: 'above', left: cx(fx - w / 2), top: cy(ring.y0 - CARD_GAP - h) },
-    { side: 'below', left: cx(fx - w / 2), top: cy(ring.y1 + CARD_GAP) },
+    { side: 'right', left: cx(ring.x1 + gap(freeR - ring.x1, w)), top: cy(fy - h / 2) },
+    { side: 'left', left: cx(ring.x0 - gap(ring.x0, w) - w), top: cy(fy - h / 2) },
+    { side: 'above', left: cx(fx - w / 2), top: cy(ring.y0 - gap(ring.y0 - minY, h) - h) },
+    { side: 'below', left: cx(fx - w / 2), top: cy(ring.y1 + gap(H - CARD_BOTTOM - ring.y1, h)) },
     { side: 'tl', left: minX, top: minY }, { side: 'bl', left: minX, top: maxY },
     { side: 'tr', left: maxX, top: minY }, { side: 'br', left: maxX, top: maxY },
   ];
