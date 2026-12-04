@@ -27,7 +27,8 @@ const mm = (x: number) => `${x.toFixed(1)} mm`;
 /** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
 const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
 /* Proportions has its own tab and the Studio tab went: the studio colours are three circles top left, by the render
-   status (Configurator). Letter depth stays in Strength, letter height is in Design too (owner, 2026-12-04). */
+   status (Configurator). Letter depth stays in Strength, letter height is in Design too, and the same depth is Band depth
+   in Proportions (owner, 2026-12-04). */
 type TabId = 'design' | 'strength' | 'proportions';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'design', label: 'Design' }, { id: 'strength', label: 'Strength' }, { id: 'proportions', label: 'Proportions' },
@@ -230,6 +231,8 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
           <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
           <Slider label="Band width" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={mm(bandMM(v, r))}
             disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
+          {/* back in Proportions (owner, 2026-12-04): the ring has one depth, so this is the same value as Letter depth in Strength */}
+          <Slider label="Band depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
           {shankApplies && <Toggle label="Fit band to letters" checked={!!v.bandFit} onChange={(bandFit) => p.update({ bandFit })} />}
         </Section>)}
       </div>

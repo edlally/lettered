@@ -300,7 +300,7 @@ const FS_PT=`#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D uSDF; uniform sampler2D uPrev;
 uniform vec2 uRes; uniform float uCount; uniform uint uSeed; uniform int uMaxB;
-uniform vec3 uCam,uRight,uUp,uFwd; uniform float uTan,uAperture,uFocus; uniform vec2 uShift; uniform float uFishF,uFishMix,uFishEdge,uFogD;
+uniform vec3 uCam,uRight,uUp,uFwd; uniform float uTan,uAperture,uFocus,uCamD; uniform vec2 uShift; uniform float uFishF,uFishMix,uFishEdge,uFogD;
 uniform float uStep,uRmid,uHalfT,uStripH,uRR,uBoundR,uBoundH,uCy,uStanding,uBarT,uHeat,uGrvD;
 uniform sampler2D uStress;
 uniform vec3 uF0; uniform float uRough;
@@ -447,7 +447,7 @@ vec3 trace(vec3 ro,vec3 rd){
     if(tR>=1e8&&tF>=1e8){ L+=T*(b==0?bgc:envMap(rd)); break; }
     vec3 p,N; bool floorHit=tF<tR;
     float fRough=uFloorRough; vec3 fAlb=uFloorAlb;
-    if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0){fog=1.0-exp(-tF/uFogD);fAlb*=mix(uNearTint,vec3(1.0),smoothstep(0.55*uFocus,1.15*uFocus,tF));} floorMat(p.xz,N,fRough,fAlb);}
+    if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0){fog=1.0-exp(-tF/uFogD);fAlb*=mix(uNearTint,vec3(1.0),smoothstep(0.55*uCamD,1.15*uCamD,tF));} floorMat(p.xz,N,fRough,fAlb);}
     else{p=ro+rd*tR;N=nR;viaRing=true;}
     /* the floor as the metal sees it is a shade darker: a white set still gives the ring dark edges (photographers flag it) */
     if(floorHit&&viaRing)T*=uFloorSee;
@@ -590,8 +590,26 @@ function getCamera(){
   return {pos,f,r,u};
 }
 function resetAccum(){count=0;}
-/* focus: the lens is always focused on the ring's centre (the camera distance), with no lag. A fixed aperture keeps a
-   shallow depth of field. */
+/* focus: automatic as you zoom in (owner, 2026-12-04: "make the focus automatic when zooming. Not total focus tho").
+   At the home view and further out the lens is focused on the ring's centre (the camera distance), as before. Zooming in
+   moves the focus towards the nearest point of the ring's centre line (the part facing you), all the way there at the
+   closest zoom, so what is in front is sharp close up. The aperture is unchanged, so the rest of the ring still falls
+   out of focus (a shallow depth of field, not everything sharp). Worked out every frame from the camera: instant, with
+   no lag, hunting or overshoot (the owner asked for that on 2026-12-03). */
+function focusDist(pos,f){
+  const d=Math.max(1,cam.dist), h=homeDist(), m=minDist();
+  const t=h>m*1.001?Math.min(1,Math.max(0,Math.log(h/d)/Math.log(h/m))):0;
+  if(t<=0)return d;
+  let near=Infinity,nearR=d;
+  for(let i=0;i<64;i++){
+    const a=i/64*2*Math.PI, x=ringInfo.rmid*Math.cos(a), z=ringInfo.rmid*Math.sin(a);
+    const w=ringInfo.standing?[x,ringInfo.cy+z,0]:[x,ringInfo.cy,z];   /* the centre line in world space (ring axis y lying, z standing) */
+    const v=vS(w,pos), depth=vD(v,f);
+    if(depth<near){near=depth;nearR=vL(v);}
+  }
+  const front=lerp(near,nearR,fishMix);   /* the fisheye focuses on a sphere: its distance is along the ray */
+  return Math.max(1,lerp(d,front,t));
+}
 function sizeTargets(){
   const cw=canvas.clientWidth, ch=canvas.clientHeight;
   const dpr=Math.min(window.devicePixelRatio||1,1.5);
@@ -662,7 +680,7 @@ function renderPass(){
   gl.uniform2f(P.uRes,rw,rh);gl.uniform1f(P.uCount,count);gl.uniform1ui(P.uSeed,(count*2654435761+((Math.random()*4294967295)>>>0))>>>0);
   gl.uniform1i(P.uMaxB,sf.key?(draft?4:6):(draft?5:7));   /* bright studio: soft light converges in fewer bounces */
   setU(P,'uCam',pos);setU(P,'uRight',r);setU(P,'uUp',up);setU(P,'uFwd',f);
-  setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',Math.max(1,cam.dist));
+  setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',focusDist(pos,f));setU(P,'uCamD',Math.max(1,cam.dist));
   if(fishMix>0){const g=fishGeom();setU(P,'uFishF',g.f);setU(P,'uFishEdge',g.edge);setU(P,'uAperture',st.dof*(cam.dist/90)*lerp(1,g.f*Math.tan(0.2),fishMix));}
   else setU(P,'uAperture',st.dof*(cam.dist/90));
   setU(P,'uFishMix',fishMix);setU(P,'uFogD',fishMix>0?lerp(650,240,fishMix):650);   /* fisheye: floor melts into the backdrop sooner, like a studio sweep */
@@ -818,7 +836,7 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
 /* --------------------------------------------------------------------- boot */
 applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
 if(host.overlay&&host.overlay.getContext){ui.overlay=host.overlay;ui.ctx=host.overlay.getContext('2d');}
-window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},get need(){return NEED},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
+window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},get focus(){const c=getCamera();return focusDist(c.pos,c.f);},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},get need(){return NEED},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
 mounted=true;
 (async()=>{
   await fontsReady(); if(!alive)return;
