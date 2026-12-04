@@ -220,6 +220,10 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         if (isPhone()) {
           setMinimised(false);
           setFocus({ section: PART_SECTION[s.part] ?? s.part, nonce: Date.now() });
+        } else if (s.part === 'letters' || s.part === 'band') {
+          // desktop: one at a time: the Lettering / Band card tucks the panel away; closing the card brings it back
+          // (owner, 2026-12-04)
+          setMinimised(true);
         }
         if (s.part === 'letters' && def.editableText) beginEditing(s.caret ?? null);
         else editRef.current?.blur();
@@ -573,7 +577,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         )}
       </div>
       {uiOn && (
-        <button type="button" className={`dock${minimised ? ' is-on' : ''}`} onClick={() => setMinimised(false)} aria-hidden={!minimised} tabIndex={minimised ? 0 : -1}
+        <button type="button" className={`dock${minimised ? ' is-on' : ''}`} onClick={() => { if (selectionRef.current) closeSelection(); setMinimised(false); }} aria-hidden={!minimised} tabIndex={minimised ? 0 : -1}
           aria-label="Show the ring options">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M2 4h7M12 4h2M2 8h2M7 8h7M2 12h9M14 12h0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /><circle cx="10.5" cy="4" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><circle cx="5.5" cy="8" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><circle cx="12.5" cy="12" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
           <span>Customise</span>
