@@ -100,7 +100,7 @@ function ConnectorTool({ v, ring, tool, setTool }: { v: LetteredParams; ring: Ri
   if (tool === 'connector') {
     return (
       <div className="tool-on" role="status">
-        <p>Click an open gap between two letters, or an open space inside a letter (like a V). Dashed lines show where the bar will go. A gap can take more than one, at different heights.</p>
+        <p>Click an open gap between two letters. Dashed lines show where the bar will go.</p>
         <button type="button" className="btn sm" onClick={() => setTool(null)}>Cancel</button>
       </div>
     );
