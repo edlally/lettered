@@ -87,7 +87,7 @@ export function BagDrawer() {
                         aria-label={`Ring size for ${item.title}`}
                       >
                         {!chosen && <option value="" disabled>Choose</option>}
-                        {size.options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}   ({o.also})</option>)}
+                        {size.options.map((o) => <option key={o.value} value={String(o.value)}>{`${o.label}  ·  ${o.diameter}`}</option>)}
                       </select>
                       {chosen && <small>{chosen.also}</small>}
                     </label>
@@ -103,7 +103,7 @@ export function BagDrawer() {
           <div className="bag-foot">
             <div className="bag-total"><span>Subtotal</span><b>{formatPrice(total)}</b></div>
             <button type="button" className="btn primary block" onClick={checkout} disabled={busy}>{busy ? 'Opening checkout…' : 'Checkout'}</button>
-            {note ? <p className="bag-note" role="status">{note}</p> : <p className="fine">{unsized ? 'UK sizes. Not sure of yours? Measure a ring that fits, inside edge to edge.' : 'Each ring is cast and hand-finished to order.'}</p>}
+            {note ? <p className="bag-note" role="status">{note}</p> : <p className="fine">{unsized ? 'UK sizes, with the inside diameter. Not sure of yours? Measure a ring that fits across the inside.' : 'Each ring is cast and hand-finished to order.'}</p>}
           </div>
         )}
       </aside>

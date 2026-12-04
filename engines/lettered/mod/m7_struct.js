@@ -14,9 +14,11 @@ function glyphRuns(rec){
 /* Every neighbouring pair of glyphs is a joint. A joint is "weak" when the two letters only kiss over a short run of rows.
    For each weak joint we look for a band of rows well away from the contact patch (the opposite side on the height axis,
    where there is open space and no material) and bridge it with a thin bar that sinks into both letters. */
-/* Bar cross-section: never under 1.3 mm either way (castability), a little taller for large letters.
-   The radial depth is barT() (engine.js); the height along the finger is hbMM. */
-function barDims(ppm,capMM){const hbMM=Math.max(1.3,Math.min(1.6,0.13*capMM));return {ppm,hbMM,hbPx:Math.max(3,Math.round(hbMM*ppm)),anchPx:0.55*ppm};}
+/* Bar cross-section: 1 mm along the finger (hbMM) by 1 mm deep (barT(), engine.js; half the letter depth on deep
+   letters). Owner, 2026-12-04: "Make bars 1mm by default" (they were at least 1.3 mm). */
+function barDims(ppm,capMM){const hbMM=1.0;return {ppm,hbMM,hbPx:Math.max(3,Math.round(hbMM*ppm)),anchPx:0.55*ppm};}
+/* the clear space kept between two bars in the same gap or letter space (so they stay two bars, and the slot casts) */
+const barClr=d=>Math.max(2,Math.round(0.5*d.ppm));
 /* band: in a word with a plain back band, the band as one more piece (same rows as the letters). It is judged like a
    letter: the joints last letter -> band and band -> first letter get the same weak test and automatic bars. Its contact
    can never be longer than the band is wide, so for the band the weak limit is also capped at 0.6 x its width. */
@@ -231,9 +233,10 @@ const needWait=()=>new Promise(res=>{const t0=performance.now();const tick=()=>{
    bar's centre in mm from the ring's mid-plane (+ = towards the top edge).
    A connector is drawn like an automatic bar (mask channel 2, inset from the inside, barT() deep), so the renderer,
    stress analysis, STL and price all include it. A gap takes a connector only while it is open: the two pieces are not
-   joined by their own shape (the joint is weak) and no automatic bar closes it. One connector per gap. A connector also
-   has to fit (both pieces have material to anchor to, span <= the letter height); a requested height that doesn't fit
-   slides to the nearest one that does. */
+   joined by their own shape (the joint is weak) and no automatic bar closes it. A gap takes several (owner, 2026-12-04:
+   "one at the top AND bottom of a letter or between") as long as they keep barClr apart. A connector also has to fit
+   (both pieces have material to anchor to, span <= the letter height); a requested height that doesn't fit, or that
+   overlaps an earlier connector in the gap, slides to the nearest one that does. */
 function connFit(jt,s0,d,capPx){
   const R=jt.rows;if(!R||s0<0||s0+d.hbPx>R.h)return null;
   let xl=1e9,xr=-1e9,aM=1e9,bM=1e9,gMax=-1e9;
@@ -243,8 +246,15 @@ function connFit(jt,s0,d,capPx){
   const aE=Math.min(d.anchPx,aM*0.85),bE=Math.min(d.anchPx,bM*0.85);
   return {x0:xl-aE,x1:xr+bE,y0:R.Y+s0,y1:R.Y+s0+d.hbPx};
 }
-function connNearest(jt,s0,d,capPx){const h=jt.rows?jt.rows.h:0;
-  for(let o=0;o<=h;o++){if(connFit(jt,s0-o,d,capPx))return s0-o;if(o&&connFit(jt,s0+o,d,capPx))return s0+o;}return -1;}
+/* busy: [y0, y1] strip rows of the other connectors in this joint */
+const rowsFree=(jt,s,d,busy)=>{if(!busy||!busy.length)return true;const y0=jt.rows.Y+s,y1=y0+d.hbPx,c=barClr(d);
+  return !busy.some(b=>y0<b[1]+c&&y1>b[0]-c);};
+function connNearest(jt,s0,d,capPx,busy){const h=jt.rows?jt.rows.h:0;
+  const ok=s=>rowsFree(jt,s,d,busy)&&connFit(jt,s,d,capPx);
+  for(let o=0;o<=h;o++){if(ok(s0-o))return s0-o;if(o&&ok(s0+o))return s0+o;}return -1;}
+/* rows taken by the placed gap connectors at joint ji, except connector `skip` (the one being moved) */
+function gapBusy(R,ji,skip){const o=[];(R.conns||[]).forEach((c,ci)=>{if(ci===skip||c.l!=null)return;
+  for(const rc of c.rects||[])if(rc.ji===ji)o.push([rc.y0,rc.y1]);});return o;}
 /* which joints gap k is: one in a word with a back band, the same gap in every repeat otherwise */
 function connJoints(R,k){const J=R.joints||[];if(!(k>=0))return [];
   if(R.plan.mode==='cyc'){const m=R.plan.pieces.length;if(k>=m)return [];const o=[];for(let i=k;i<J.length;i+=m)o.push(i);return o;}
@@ -260,29 +270,28 @@ const barKey=(R,ji)=>{const jt=R.joints[ji];return jointGap(R,ji)+pieceKey(jt.a)
 const autoBarWanted=(R,ji,off)=>{const jt=R.joints[ji];return !!(st.bars&&jt.weak&&jt.bar&&jt.need&&!off.has(barKey(R,ji)));};
 /* place every connector into the bar mask; returns what was placed, for the ring event, picking and the overlay.
    A connector takes the place of the automatic bar at its gap (bars switched back on, a bar restored, the word edited).
-   why (when not placed): 'joined' = the pieces are already joined there, 'twice' = an earlier connector has the gap,
-   'room' = no height fits */
+   why (when not placed): 'joined' = the pieces are already joined there, 'twice' = no height left clear of the earlier
+   connectors in the gap, 'room' = no height fits */
 function placeConns(R,ctx){
-  const out=[],d=R.barD,capPx=R.plan.cap,W=R.W,taken=new Set();
+  const out=[],d=R.barD,capPx=R.plan.cap,W=R.W,busy=new Map();
   (st.conns||[]).forEach(c=>{
     if(c.l!=null){out.push({l:c.l,x:c.x,y:c.y,ok:false,a:null,b:null,rects:[],why:null});return;}   /* inside a letter: placeInConns */
     const js=connJoints(R,c.k),j0=js.length?R.joints[js[0]]:null;
     const info={k:c.k,y:c.y,ok:false,a:j0?j0.a:null,b:j0?j0.b:null,rects:[],why:null};
     if(!j0)info.why='room';
-    else if(taken.has(c.k))info.why='twice';
     else if(!js.some(ji=>R.joints[ji].weak))info.why='joined';
     else for(const ji of js){const jt=R.joints[ji];if(!jt.rows||!jt.weak)continue;
-      const want=Math.round(R.H/2-c.y*R.ppm-jt.rows.Y-d.hbPx/2),s0=connNearest(jt,want,d,capPx);if(s0<0)continue;
+      const want=Math.round(R.H/2-c.y*R.ppm-jt.rows.Y-d.hbPx/2),s0=connNearest(jt,want,d,capPx,busy.get(ji));if(s0<0)continue;
       const rc=connFit(jt,s0,d,capPx);ctx.fillStyle='#fff';for(const o of [-W,0,W])ctx.fillRect(rc.x0+o,rc.y0,rc.x1-rc.x0,rc.y1-rc.y0);
-      jt.connOn=true;
+      jt.connOn=true;if(!busy.has(ji))busy.set(ji,[]);busy.get(ji).push([rc.y0,rc.y1]);
       if(!info.ok){info.ok=true;info.y=+connRowY(R,rc.y0+d.hbPx/2).toFixed(2);}
       info.rects.push(Object.assign({ji},rc));}
-    if(info.ok)taken.add(c.k);else if(!info.why)info.why='room';
+    if(!info.ok&&!info.why)info.why=js.some(ji=>busy.has(ji))?'twice':'room';
     out.push(info);});
   return out;
 }
-function connCanFit(R,ji){const jt=R.joints[ji],d=R.barD;if(!jt.rows)return false;
-  for(let s0=0;s0+d.hbPx<=jt.rows.h;s0++)if(connFit(jt,s0,d,R.plan.cap))return true;return false;}
+function connCanFit(R,ji,busy){const jt=R.joints[ji],d=R.barD;if(!jt.rows)return false;
+  for(let s0=0;s0+d.hbPx<=jt.rows.h;s0++)if(rowsFree(jt,s0,d,busy)&&connFit(jt,s0,d,R.plan.cap))return true;return false;}
 /* the automatic bars that are drawn: weak joints with a bar that fits, not removed by the customer, no connector there.
    (Called after placeConns: a connector takes the place of the automatic bar at its gap.) */
 function placeAutoBars(R,ctx){
@@ -303,13 +312,14 @@ function barList(R){
       why:jt.needWhy,strain:+(jt.strain||0).toFixed(2),y:+connRowY(R,(jt.bar.y0+jt.bar.y1)/2).toFixed(2)});});
   return out;
 }
-/* gap ji is open for a connector: weak, no automatic bar drawn, no connector yet */
-const gapOpen=(R,ji)=>{const jt=R.joints[ji];return !!(jt&&jt.weak&&!jt.barOn&&!jt.connOn);};
+/* gap ji is open for a connector: weak (the pieces don't join by their shape) and no automatic bar drawn. It may already
+   hold connectors: another goes in where it keeps clear of them. */
+const gapOpen=(R,ji)=>{const jt=R.joints[ji];return !!(jt&&jt.weak&&!jt.barOn);};
 /* how many places could take a connector now: open gaps between pieces, plus letters with an open space inside */
 function connSpots(R){let n=0;
-  for(let k=0;k<connGapCount(R);k++)if(gapOpen(R,k)&&connCanFit(R,k))n++;
-  const m=R.plan.pieces?R.plan.pieces.length:0,open=ringOpen(R);
-  if(open)for(let l=0;l<m;l++){const it=letterInsts(R,l)[0];if(it&&inAny(R,it,open))n++;}
+  for(let k=0;k<connGapCount(R);k++)if(gapOpen(R,k)&&connCanFit(R,k,gapBusy(R,k,-1)))n++;
+  const m=R.plan.pieces?R.plan.pieces.length:0,open=ringOpenIn(R),busy=inBusy(R,-1);
+  if(open)for(let l=0;l<m;l++){const it=letterInsts(R,l)[0];if(it&&inAny(R,it,open,busy))n++;}
   return n;
 }
 
@@ -318,8 +328,9 @@ function connSpots(R){let n=0;
    (0 = its left ink edge, 1 = its right), y = height as for gap connectors. The bar bridges two strokes of the same letter
    (the arms of a V or U, the leg and stem of an R below its bowl), from the stroke left of x to the stroke right of it.
    Only where that space is OPEN: the empty pixels between the strokes must connect to the ring's top or bottom edge
-   through empty space (openSpace, a flood fill of the whole strip: letters, band, every bar). A closed space (inside an
-   O, the triangle of an A, a space a bar has already sealed off) never takes one. */
+   through empty space (openSpace, a flood fill of the whole strip: letters, band, automatic bars and gap connectors). A
+   closed space (inside an O, the triangle of an A) never takes one. The customer's own in-letter connectors don't close
+   a space: a V can take one at the top AND one lower down (owner, 2026-12-04), kept barClr apart (inBusy). */
 function inkRuns(rec){
   if(rec.runs)return rec.runs;const d=rec.ctx.getImageData(0,0,rec.w,rec.h).data;rec.runs=[];
   for(let y=0;y<rec.h;y++){const o=y*rec.w*4,row=[];let s0=-1;
@@ -344,13 +355,15 @@ function openSpace(occ,W,H){
 }
 const fillOcc=(occ,W,H,rc)=>{const y0=Math.max(0,Math.floor(rc.y0)),y1=Math.min(H,Math.ceil(rc.y1));
   for(let y=y0;y<y1;y++)for(let x=Math.floor(rc.x0);x<Math.ceil(rc.x1);x++)occ[y*W+((x%W)+W)%W]=1;};
-/* the open space of the finished ring (cached), and of the ring without in-letter connector `skip` (for moving it) */
+/* the open space of the finished ring (cached), and of the ring before its in-letter connectors (what decides whether a
+   space inside a letter is open) */
 function ringOpen(R){if(!R.occ)return null;if(!R.open)R.open=openSpace(R.occ,R.W,R.H);return R.open;}
-function ringOpenWithout(R,skip){
-  if(!R.occIn)return ringOpen(R);if(R.openSkip&&R.openSkip.ci===skip)return R.openSkip.open;
-  const occ=R.occIn.slice();(R.conns||[]).forEach((c,ci)=>{if(c.l!=null&&ci!==skip)for(const rc of c.rects)fillOcc(occ,R.W,R.H,rc);});
-  const open=openSpace(occ,R.W,R.H);R.openSkip={ci:skip,open};return open;
-}
+function ringOpenIn(R){if(!R.occIn)return ringOpen(R);if(!R.openIn)R.openIn=openSpace(R.occIn,R.W,R.H);return R.openIn;}
+/* rects of the placed in-letter connectors, except connector `skip` (the one being moved) */
+function inBusy(R,skip){const o=[];(R.conns||[]).forEach((c,ci)=>{if(ci!==skip&&c.l!=null)for(const rc of c.rects||[])o.push(rc);});return o;}
+/* does bar rect rc come within barClr of any rect in busy (also across the seam) */
+function rectHits(R,rc,busy,d){const c=barClr(d);
+  return busy.some(b=>[-R.W,0,R.W].some(o=>rc.x0<b.x1+o+c&&rc.x1>b.x0+o-c&&rc.y0<b.y1+c&&rc.y1>b.y0-c));}
 const gxOf=(it,x)=>it.rec.minL+x*(it.rec.maxR-it.rec.minL);
 const xOf=(it,gx)=>(gx-it.rec.minL)/Math.max(1,it.rec.maxR-it.rec.minL);
 /* the strokes either side of glyph column gx on glyph row r: [left run start, left end, right start, right end] or null */
@@ -370,27 +383,29 @@ function inFit(R,it,gx,s0,d,open){
   const aE=Math.min(d.anchPx,aM*0.85),bE=Math.min(d.anchPx,bM*0.85);
   return {x0:xl-aE,x1:xr+bE,y0:it.Y+s0,y1:it.Y+s0+d.hbPx};
 }
-function inNearest(R,it,gx,s0,d,open){const h=it.rec.h;
-  for(let o=0;o<=h;o++){for(const t of o?[s0-o,s0+o]:[s0]){const f=inFit(R,it,gx,t,d,open);if(f&&!f.closed)return t;}}return -1;}
-/* does letter copy `it` have any open inside space where a bar fits */
-function inAny(R,it,open){const rec=it.rec,d=R.barD,runs=inkRuns(rec);
-  for(let r=0;r+d.hbPx<=rec.h;r+=2){const row=runs[r];for(let i=1;i+1<row.length;i+=2){const f=inFit(R,it,(row[i]+row[i+1])/2,r,d,open);if(f&&!f.closed)return true;}}
+function inNearest(R,it,gx,s0,d,open,busy){const h=it.rec.h;
+  for(let o=0;o<=h;o++){for(const t of o?[s0-o,s0+o]:[s0]){const f=inFit(R,it,gx,t,d,open);if(f&&!f.closed&&!(busy&&rectHits(R,f,busy,d)))return t;}}return -1;}
+/* does letter copy `it` have any open inside space where a bar fits (clear of the bars in busy) */
+function inAny(R,it,open,busy){const rec=it.rec,d=R.barD,runs=inkRuns(rec);
+  for(let r=0;r+d.hbPx<=rec.h;r+=2){const row=runs[r];for(let i=1;i+1<row.length;i+=2){const f=inFit(R,it,(row[i]+row[i+1])/2,r,d,open);if(f&&!f.closed&&!(busy&&rectHits(R,f,busy,d)))return true;}}
   return false;
 }
-/* place the in-letter connectors (after the gap connectors and the automatic bars, each against everything drawn so far) */
+/* place the in-letter connectors (after the gap connectors and the automatic bars). Open vs closed is judged on the
+   ring without in-letter connectors (occ); each keeps clear of the ones placed before it. */
 function placeInConns(R,ctx,list,occ){
-  const d=R.barD,W=R.W,H=R.H;
+  const d=R.barD,W=R.W,H=R.H,open=openSpace(occ,W,H),busy=[];
   list.forEach(info=>{if(info.l==null)return;
     const its=letterInsts(R,info.l);if(!its.length){info.why='room';return;}
-    info.a=its[0].rec.ch;const open=openSpace(occ,W,H);let sawClosed=false;
+    info.a=its[0].rec.ch;let sawClosed=false,sawBusy=false;
     for(const it of its){const gx=gxOf(it,info.x),want=Math.round(H/2-info.y*R.ppm-it.Y-d.hbPx/2);
       const f0=inFit(R,it,gx,want,d,open);if(f0&&f0.closed){sawClosed=true;continue;}   /* never slide out of a closed space into another */
-      const s0=inNearest(R,it,gx,want,d,open);if(s0<0)continue;
+      if(f0&&rectHits(R,f0,busy,d))sawBusy=true;
+      const s0=inNearest(R,it,gx,want,d,open,busy);if(s0<0)continue;
       const rc=inFit(R,it,gx,s0,d,open);ctx.fillStyle='#fff';for(const o of [-W,0,W])ctx.fillRect(rc.x0+o,rc.y0,rc.x1-rc.x0,rc.y1-rc.y0);
       if(!info.ok){info.ok=true;info.y=+connRowY(R,rc.y0+d.hbPx/2).toFixed(2);}
       info.rects.push(rc);}
-    for(const rc of info.rects)fillOcc(occ,W,H,rc);
-    if(!info.ok)info.why=sawClosed?'closed':'room';});
+    busy.push(...info.rects);
+    if(!info.ok)info.why=sawClosed?'closed':sawBusy?'twice':'room';});
 }
 
 /* ---------------------------------------------------------------- JS twin of the shader's ring SDF */

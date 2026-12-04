@@ -2,12 +2,13 @@
 
 A shop where customers design a procedural ring, watch it change live, and buy it. **Lettered** (rings built from the letters themselves) is the first ring type; the code is organised so more can be added.
 
-- **The page is the studio.** The path-traced ring fills the window; a frosted panel floats on the right (a bottom sheet on phones), with the logo slot and bag top right.
+- **The page is the studio.** The path-traced ring fills the window; a frosted panel floats on the right (a bottom sheet on phones), with the logo slot and bag top right. The chevron beside the tabs tucks the panel away: the ring re-centres and a small *Customise* pill with the price brings it back (under the logo on a computer, bottom centre on a phone).
 - **Edit the ring itself.** Hover the lettering or the back band to see it outlined; click the letters and type straight onto the ring; click a part for its options (the card glides to wherever it doesn't cover the ring); drag the up/down arrows to change the band width or a connector's height.
-- **Bars and connectors.** Thin joints get a bar inside the ring automatically (the back band counts as a letter for this). Hover any bar, click it and choose *Remove* (or press Delete); Strength › Supports lists removed bars with *Restore*. *Add connector* (on the Lettering card, or Strength › Supports) only works in an open gap, where the two letters don't already hold together by their shape or through a bar: it shows two dashed lines where the bar would land, a click places it, its arrows move it up or down, and Delete removes it. One connector per gap. It also works inside a letter, between two strokes where the space is open to the ring's edge (the arms of a V or U, under an R's bowl), but never in a closed space (inside an O or an A's triangle, or a space a bar has already sealed off). Every bar is at least 1.3 mm thick.
-- **Every option straight away.** The panel opens with every option in three tabs (the guided introduction was removed): Design (word, metal), Strength (stress colours under a chosen force, supports, connectors, proportions), Studio (surface, pose, light, share link, STL).
+- **Bars and connectors.** Thin joints always get a bar inside the ring automatically (the back band counts as a letter for this; there is no switch for it). Hover any bar, click it and choose *Remove* (or press Delete); Strength › Supports then offers *Restore removed bars*. *Add connector* (on the Lettering card, or Strength › Supports) only works in an open gap, where the two letters don't already hold together by their shape or through an automatic bar: it shows two dashed lines where the bar would land, a click places it, its arrows move it up or down, and Delete removes it. A gap can take several, e.g. one near the top and one near the bottom, kept at least 0.5 mm apart. It also works inside a letter, between two strokes where the space is open to the ring's edge (the arms of a V or U, under an R's bowl), again more than one (top and lower down); never in a space closed by the letter itself (inside an O or an A's triangle). Connectors are managed on the ring (there is no list in the panel). Bars are 1 mm tall by 1 mm deep (half the letter depth on deep letters). On a phone, tapping a bar or connector opens its card at the top of the sheet.
+- **Every option straight away.** The panel opens with every option in three tabs (the guided introduction was removed): Design (word, repeat, *Mark the seams*, ring size, metal), Strength (stress colours under a chosen force, supports, connectors, proportions), Studio (surface, pose, light, share link, STL). Clicking the letters opens the Lettering card: the word in a field as well, sizes, *Mark the seams*, *Add connector*.
+- **Metals.** Picked in two steps: the colour (yellow, white, rose gold, platinum, silver), then the grade: 9, 14, 18 or 22 ct yellow gold; 9 or 18 ct white and rose gold; sterling or tarnish-resistant silver. Black steel was dropped (old links with it open the default design instead).
 - **Camera.** Focus is always on the ring, with no lag. Zooming and the card's slide are short, so the render starts sharpening again quickly; the fisheye switch still morphs smoothly.
-- **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The ring size is picked under each ring in the bag (UK sizes, with EU and US alongside); checkout waits until every ring has one. The server re-validates and re-prices every design before payment.
+- **Purchase path.** A live price, *Add to bag*, a bag that persists in the browser, and Stripe Checkout. The ring size can be picked in the Design tab or under each ring in the bag (UK sizes with the inside diameter in mm beside each, for anyone who doesn't know their size; EU and US shown for the chosen one); checkout waits until every ring has one. The server re-validates and re-prices every design before payment.
 
 ## See it live on your computer (one-time setup)
 
@@ -41,7 +42,9 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `25c6312` | | instant focus, quicker zoom, connectors only in open gaps, removable automatic bars, the band treated like a letter for bars |
 | `330d94c` | | connectors inside letters (open spaces only) |
 | `85e9f52` | | Rotate and Reset view removed |
-| latest `main` | | guided introduction removed: the full panel shows at once |
+| `291a4a9` | | guided introduction removed: the full panel shows at once |
+| `d1739b0` | | automatic bars from a stress check, arrows on every bar, band slot-in option, matte studio floor |
+| latest `main` | | polish: minimisable panel, gold carats and tarnish-resistant silver, size picker with diameters, several connectors per gap, 1 mm bars, tidier phone layout |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
@@ -64,12 +67,12 @@ Node ≥ 20.9. Everything 3D runs on the visitor's device (WebGL2), so the serve
 
 | What | Where | Now |
 |---|---|---|
-| Prices | `lib/rings/lettered.ts` → `PRICING` | **placeholders** (base £145 + metal weight × rate). The metal is measured at size N in the configurator and scaled with the band's circumference when a size is picked in the bag (an estimate) |
+| Prices | `lib/rings/lettered.ts` → `PRICING.ratePerGramGBP` (one rate per metal id: `yellow9`, `yellow14`, `yellow18`, `yellow22`, `white9`, `white18`, `rose9`, `rose18`, `platinum`, `silver`, `silver-tr`) | **guesses** (base £145 + metal weight × rate; 18 ct yellow £76/g, 9 ct £39/g, platinum £44/g, silver £1.90/g …). The weight is measured on the ring as drawn (size N until a size is picked) and scaled with the band's circumference when the size changes in the bag (an estimate). Densities per metal: `METALS` in the same file |
 | Stripe | env `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`; webhook → `/api/stripe/webhook` (`checkout.session.completed`) | not set: checkout answers "Payments are not connected yet." |
 | Site origin for Stripe return URLs | env `SITE_URL` (optional) | taken from the request |
 | Shipping countries | `lib/site.ts` → `shipsTo` | `['GB']` |
 | Brand name | `lib/site.ts` → `name` (page titles) | empty |
-| Logo | `components/site/Logo.tsx` (+ drop the dashed outline in `.logo-slot`, `app/globals.css`) | "YOUR LOGO" placeholder |
+| Logo | `components/site/Logo.tsx` (+ drop the dashed outline in `.logo-slot`, `app/globals.css`) | "YOUR LOGO" placeholder, top right |
 
 Orders: each Stripe line item and the session metadata carry the ring id, version and full design, so any order can be reopened exactly (`?d=` links, `lib/share.ts`) and its STL regenerated. `lib/orders.ts` is called for every paid checkout and currently only logs. That is the place for the database, STL storage and emails.
 

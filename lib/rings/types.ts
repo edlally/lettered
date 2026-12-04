@@ -29,10 +29,13 @@ export interface RingDefinition<D extends Record<string, unknown> = Record<strin
   grams(design: D, volumeMm3: number): number;
   /** Optional: turns a design saved by an older version (links, bags) into this version's, or null if it cannot. */
   migrate?(design: Record<string, unknown>, fromVersion: number): Record<string, unknown> | null;
-  /** Optional: the ring size, picked in the bag. A null value means "not chosen yet"; checkout asks for it. */
+  /** Optional: the ring size, picked in the panel or the bag. A null value means "not chosen yet"; checkout asks for it. */
   size?: {
     key: keyof D & string;
-    options: { value: number; label: string; also: string }[];
+    /** the size the engine draws while none is chosen */
+    preview: number;
+    /** label: the size itself; diameter: the inside diameter, e.g. "17.2 mm"; also: other scales, e.g. "EU 54 · US 6¾" */
+    options: { value: number; label: string; diameter: string; also: string }[];
     /** Factor for the material volume when the size changes from the design's current one to `to`. */
     volumeScale(design: D, to: number): number;
   };

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { AnalysisInfo, RingInfo, RingPart, StlEvent, StructureInfo } from '@/components/engine/types';
 
 /** What the shared configurator hands to a ring type's panel. */
@@ -18,6 +19,10 @@ export interface PanelProps {
   focus: { section: string; nonce: number } | null;
   tool: string | null;
   setTool: (tool: 'connector' | null) => void;
+  /** hide the panel to a small dock at the side of the screen (the bottom on phones) */
+  onMinimise: () => void;
+  /** phones: the card for a tapped bar or connector, shown at the top of the sheet (desktop shows it beside the ring) */
+  selected?: ReactNode;
   actions: {
     saveImage: () => void;
     downloadSTL: (quality: number) => void;

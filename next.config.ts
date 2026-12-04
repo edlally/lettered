@@ -8,6 +8,8 @@ const staticExport = process.env.LETTERED_STATIC === '1';
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // no Next.js badge over the page in development (it sat bottom left, over the price on phones)
+  devIndicators: false,
   pageExtensions: staticExport ? ['tsx', 'ts'] : ['tsx', 'ts', 'api.ts'],
   ...(staticExport ? { output: 'export' as const, assetPrefix: './' } : {}),
 };

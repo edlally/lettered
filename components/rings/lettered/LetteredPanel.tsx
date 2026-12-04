@@ -6,7 +6,10 @@ import { PartCardFrame } from '@/components/ui/PartCard';
 import { Section, Segmented, Slider, Swatches, Toggle } from '@/components/ui/controls';
 import { formatPrice } from '@/lib/money';
 import type { RingInfo } from '@/components/engine/types';
-import { cleanText, FINISHES, FONTS, GAPS, MAX_CONNECTORS, MAX_REMOVED_BARS, METALS, pieceName, RANGES, removeBar, TEXT_MAX } from '@/lib/rings/lettered';
+import {
+  cleanText, FAMILY_DEFAULT, FINISHES, FONTS, GAPS, MAX_CONNECTORS, MAX_REMOVED_BARS, METAL_FAMILIES, METALS, pieceName, RANGES, removeBar,
+  SIZE_OPTIONS, sizeAlso, TEXT_MAX, type MetalFamily, type MetalId,
+} from '@/lib/rings/lettered';
 import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
@@ -24,16 +27,12 @@ const BAND_FIT_HINT = 'The band runs on until it meets the end letters fully, cl
 
 /** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
 const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
-const pieceShort = (c: string) => (c === 'band' ? 'band' : c.trim() || '·');
-const pairText = (a?: string | null, b?: string | null, none = 'Connector') => (a && b ? `${pieceShort(a)}\u2013${pieceShort(b)}` : a ? `inside ${a}` : none);
-/** Why a connector in the list isn't on the ring right now. */
-const CONN_WHY: Record<string, string> = { joined: 'not needed here now', twice: 'this gap has one', room: 'no room here now', closed: 'space closed now' };
 type TabId = 'design' | 'strength' | 'studio';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'design', label: 'Design' }, { id: 'strength', label: 'Strength' }, { id: 'studio', label: 'Studio' },
 ];
 const SEC_TAB: Record<string, TabId> = {
-  word: 'design', metal: 'design', stress: 'strength', supports: 'strength', proportions: 'strength',
+  word: 'design', size: 'design', metal: 'design', stress: 'strength', supports: 'strength', proportions: 'strength',
   studio: 'studio', share: 'studio',
 };
 const STL_QUALITY = [
@@ -53,13 +52,62 @@ function connBlock(v: LetteredParams, r: RingInfo | null): string | null {
   return null;
 }
 
+/** The metal in two steps: the colour, then its grade (carat, or the kind of silver). Switching colour keeps the carat
+    where that colour has it. */
+function MetalPicker({ value, onChange }: { value: MetalId; onChange: (m: MetalId) => void }) {
+  const m = METALS.find((x) => x.id === value) ?? METALS.find((x) => x.id === FAMILY_DEFAULT.yellow)!;
+  const grades = METALS.filter((x) => x.family === m.family).map((x) => ({ id: x.id, label: x.grade }));
+  const pickFamily = (f: MetalFamily) => {
+    if (f === m.family) return;
+    onChange(METALS.find((x) => x.family === f && x.grade === m.grade)?.id ?? FAMILY_DEFAULT[f]);
+  };
+  return (
+    <>
+      <Swatches label="Metal colour" options={METAL_FAMILIES} value={m.family} onChange={pickFamily} />
+      {grades.length > 1 && <div className="gap-top"><Segmented label="Grade" options={grades} value={m.id} onChange={onChange} /></div>}
+      {m.id === 'silver-tr' && <p className="note">Silver alloyed to resist tarnish, so it stays bright for longer.</p>}
+    </>
+  );
+}
+
+/** Ring size with the inside diameter beside each, for anyone who doesn't know their size; also editable in the bag. */
+function SizePicker({ uk, onChange }: { uk: number | null; onChange: (uk: number | null) => void }) {
+  return (
+    <>
+      <div className="select-wrap">
+        <select className="select" value={uk == null ? '' : String(uk)} aria-label="Ring size"
+          onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}>
+          <option value="">Not sure yet</option>
+          {SIZE_OPTIONS.map((o) => <option key={o.value} value={String(o.value)}>{`${o.label}  ·  ${o.diameter}`}</option>)}
+        </select>
+      </div>
+      <p className="note">{uk == null ? 'UK sizes, with the inside diameter. Measure a ring that fits across the inside. You can also choose in the bag.'
+        : 'UK size · inside diameter. You can still change it in the bag.'}</p>
+    </>
+  );
+}
+
+/** The word, typed into a field (the panel's Word section and the Lettering card). */
+function WordField({ text, onChange, compact = false }: { text: string; onChange: (t: string) => void; compact?: boolean }) {
+  return (
+    <div className={`word-field${compact ? ' is-compact' : ''}`}>
+      <input className="word" value={text} maxLength={TEXT_MAX} placeholder="TYPE HERE" autoComplete="off" spellCheck={false}
+        aria-label="Your word" onChange={(e) => onChange(cleanText(e.target.value))} />
+      <div className="word-meta">
+        <span>{compact ? 'A–Z, 0–9 and & + - # / @ $' : 'Letters, numbers and & + - # / @ $'}</span>
+        <span>{text.length}/{TEXT_MAX}</span>
+      </div>
+    </div>
+  );
+}
+
 /** Placing a connector: the button, or what to do while the tool is on. */
 function ConnectorTool({ v, ring, tool, setTool }: { v: LetteredParams; ring: RingInfo | null; tool: string | null; setTool: (t: 'connector' | null) => void }) {
   const block = connBlock(v, ring);
   if (tool === 'connector') {
     return (
       <div className="tool-on" role="status">
-        <p>Click an open gap between two letters, or an open space inside a letter (like a V). Dashed lines show where the bar will go.</p>
+        <p>Click an open gap between two letters, or an open space inside a letter (like a V). Dashed lines show where the bar will go. A gap can take more than one, at different heights.</p>
         <button type="button" className="btn sm" onClick={() => setTool(null)}>Cancel</button>
       </div>
     );
@@ -75,34 +123,13 @@ function ConnectorTool({ v, ring, tool, setTool }: { v: LetteredParams; ring: Ri
 export function LetteredPanel(p: PanelProps) {
   const v = p.params as LetteredParams;
   const metal = METALS.find((m) => m.id === v.metal);
-
-  const word = (onEnter?: () => void) => (
-    <div className="word-field">
-      <input
-        className="word"
-        value={v.text}
-        maxLength={TEXT_MAX}
-        placeholder="TYPE HERE"
-        autoComplete="off"
-        spellCheck={false}
-        aria-label="Your word"
-        onChange={(e) => p.update({ text: cleanText(e.target.value) })}
-        onKeyDown={(e) => { if (e.key === 'Enter' && onEnter) onEnter(); }}
-      />
-      <div className="word-meta">
-        <span>Letters, numbers and &amp; + - # / @ $</span>
-        <span>{v.text.length}/{TEXT_MAX}</span>
-      </div>
-    </div>
-  );
   const metals = (
     <>
-      <Swatches label="Metal" options={METALS} value={v.metal} onChange={(m) => p.update({ metal: m })} />
+      <MetalPicker value={v.metal} onChange={(m) => p.update({ metal: m })} />
       <div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div>
     </>
   );
-
-  return <FullPanel {...p} v={v} word={word()} metals={metals} metalLabel={metal?.label ?? ''} />;
+  return <FullPanel {...p} v={v} word={<WordField text={v.text} onChange={(text) => p.update({ text })} />} metals={metals} metalLabel={metal?.label ?? ''} />;
 }
 
 function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals: ReactNode; metalLabel: string }) {
@@ -141,13 +168,14 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
     return () => clearTimeout(t);
   }, [p.focus]);
 
+  /* thin joints are always reinforced (bars: true); the customer can only remove single bars, then restore them here */
   const need = s?.need ?? 0;
-  const barsHint = !s || s.mode === 'plain' || s.joints === 0 ? 'No letter joints to reinforce'
+  const barsNote = !s || s.mode === 'plain' || s.joints === 0 ? 'No letter joints to reinforce.'
     : r?.barsChecking && s.weak ? 'Checking which joints need support…'
-    : v.bars ? (s.bars ? `${s.bars} joint${s.bars > 1 ? 's' : ''} that need${s.bars > 1 ? '' : 's'} support, reinforced from inside`
-      : need ? `${need} joint${need > 1 ? 's' : ''} need${need > 1 ? '' : 's'} support: bars removed or replaced by yours`
-      : s.weak ? 'Thin joints checked: none needs a bar' : 'Every joint is already solid')
-    : need ? `${need} joint${need > 1 ? 's' : ''} would need a bar` : s.weak ? 'Thin joints checked: none needs a bar' : 'Every joint is already solid';
+    : !v.bars ? (need ? `${need} joint${need > 1 ? 's' : ''} would need a bar.` : 'Every joint is already solid.')
+    : s.bars ? `${s.bars} thin joint${s.bars > 1 ? 's are' : ' is'} reinforced with a bar inside the ring.`
+    : need ? `${need} joint${need > 1 ? 's' : ''} need${need > 1 ? '' : 's'} support: bars removed or replaced by yours.`
+    : s.weak ? 'Thin joints checked: none needs a bar.' : 'Every joint is already solid.';
 
   let stlText: ReactNode = 'Watertight, 1:1, millimetres.';
   if (p.stl?.phase === 'progress') stlText = `Building the solid… ${Math.round(p.stl.progress * 100)}%`;
@@ -158,23 +186,23 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
       : `${d.how === 'saved' ? 'Saved' : 'Downloaded'} ${d.name ?? p.stl.stats.file}${d.how === 'saved' ? ' (unzip for the .stl)' : ''} · ${p.stl.stats.grams.toFixed(1)} g`;
   }
   const stlBusy = p.stl?.phase === 'progress';
-  const removeConn = (i: number) => update({ conns: v.conns.filter((_, j) => j !== i) });
-  const removed = (r?.bars ?? []).filter((b) => b.removed && !b.conn);
-  const restoreBar = (key: string) => update({ noBars: v.noBars.filter((k) => k !== key) });
+  const removed = (r?.bars ?? []).filter((b) => b.removed && !b.conn).length;
+  const restoreBars = () => update({ noBars: [], bars: true });
 
   let i = 0;
   return (
     <>
       <div className="panel-head">
-        <h1 className="product-name">Lettered</h1>
-        <p className="product-tag">Rings built from the letters themselves</p>
+        <div className="tabs" role="tablist" aria-label="Options">
+          {TABS.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>
+          ))}
+        </div>
+        <button type="button" className="min-btn" onClick={p.onMinimise} aria-label="Minimise the options" title="Minimise">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
       </div>
-
-      <div className="tabs" role="tablist" aria-label="Options">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>
-        ))}
-      </div>
+      {p.selected && <div className="sheet-card" role="dialog" aria-label="Edit this part of the ring">{p.selected}</div>}
       <div className="panel-body" ref={bodyRef} key={tab}>
         {tab === 'design' && (<Section id="word" title="Word" index={i++}>
           {p.word}
@@ -185,7 +213,12 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
               <Segmented label="Between words" options={GAPS} value={v.gap} onChange={(gap) => p.update({ gap })} />
             </div>
           )}
+          <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
           {r && r.letterScale < 99 && <p className="note">Letters scaled to {r.letterScale}% to fit.</p>}
+        </Section>)}
+
+        {tab === 'design' && (<Section id="size" title="Ring size" aside={v.uk != null ? sizeAlso(v.uk) : undefined} index={i++}>
+          <SizePicker uk={v.uk} onChange={(uk) => p.update({ uk })} />
         </Section>)}
 
         {tab === 'design' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>{p.metals}</Section>)}
@@ -198,35 +231,12 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
         </Section>)}
 
         {tab === 'strength' && (<Section id="supports" title="Supports" index={i++}>
-          <Toggle label="Reinforce thin joints" hint={barsHint} checked={v.bars} onChange={(bars) => p.update({ bars })} />
-          {v.bars && removed.length > 0 && (
-            <ul className="conn-list">
-              {removed.map((b) => (
-                <li key={b.key} className="is-off">
-                  <span>{pairText(b.a, b.b, 'Bar')}</span>
-                  <small>bar removed</small>
-                  <button type="button" className="btn xs" onClick={() => restoreBar(b.key)}>Restore</button>
-                </li>
-              ))}
-            </ul>
+          <p className="note first" role="status">{barsNote}</p>
+          {(removed > 0 || !v.bars) && (
+            <button type="button" className="btn sm block" onClick={restoreBars}>{v.bars ? `Restore removed bar${removed > 1 ? 's' : ''} (${removed})` : 'Reinforce thin joints'}</button>
           )}
-          <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
           <div className="conn-block">
-            <div className="row-label"><span>Connectors</span><small>{v.conns.length ? `${v.conns.length} added` : 'Bars between two letters'}</small></div>
-            {v.conns.length > 0 && (
-              <ul className="conn-list">
-                {v.conns.map((c, j) => {
-                  const placed = r?.conns?.[j];
-                  return (
-                    <li key={`${'k' in c ? c.k : `l${c.l}`}:${j}`} className={placed && !placed.ok ? 'is-off' : ''}>
-                      <span>{pairText(placed?.a, placed?.b)}</span>
-                      <small>{placed ? (placed.ok ? `${placed.y >= 0 ? '+' : ''}${placed.y.toFixed(1)} mm` : CONN_WHY[placed.why ?? 'room']) : ''}</small>
-                      <button type="button" className="icon-x" aria-label={`Remove connector ${pairText(placed?.a, placed?.b)}`} onClick={() => removeConn(j)}>×</button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            <div className="row-label"><span>Connectors</span><small>{v.conns.length ? `${v.conns.length} added · click one on the ring to move or remove it` : 'Bars you place yourself'}</small></div>
             <ConnectorTool v={v} ring={r} tool={p.tool} setTool={p.setTool} />
           </div>
         </Section>)}
@@ -275,7 +285,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
         <div className="buy">
           <div className={`price${p.pricePending ? ' is-pending' : ''}`} aria-live="polite">
             {p.price != null ? formatPrice(p.price) : '—'}
-            <small>{p.grams != null ? `≈ ${p.grams.toFixed(1)} g · size chosen in the bag` : 'Calculating'}</small>
+            <small>{p.grams != null ? `≈ ${p.grams.toFixed(1)} g${v.uk == null ? ' · size not chosen yet' : ''}` : 'Calculating'}</small>
           </div>
           <button type="button" className="btn primary" disabled={!p.canBuy || p.adding} onClick={p.onAddToBag}>
             {p.adding ? 'Adding…' : 'Add to bag'}
@@ -315,7 +325,7 @@ export function LetteredPartCard(p: PartCardProps) {
             {v.conns.length < MAX_CONNECTORS && <button type="button" className="btn sm" onClick={() => remove(true)}>Place my own</button>}
           </div>
         ) : (
-          <p className="card-hint">Up to {MAX_REMOVED_BARS} bars can be removed one by one. Turn off Reinforce thin joints (Strength › Supports) to remove them all.</p>
+          <p className="card-hint">Up to {MAX_REMOVED_BARS} bars can be removed. Restore them in Strength › Supports to remove others.</p>
         )}
       </PartCardFrame>
     );
@@ -330,7 +340,7 @@ export function LetteredPartCard(p: PartCardProps) {
         <p className="card-hint">{'l' in c ? `Bridges the open space inside ${placed?.a ? pieceName(placed.a) : 'the letter'}.` : pair && pair.a && pair.b ? `Joins ${pieceName(pair.a)} and ${pieceName(pair.b)}.` : 'A bar between two letters.'} Drag the arrows on the ring to move it up or down.</p>
         <div className="row-label gap-top"><span>Height</span><b className="num">{`${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`}</b></div>
         {placed && !placed.ok && <p className="card-hint">{placed.why === 'joined' ? 'The letters already join here, so it isn’t needed with the current word.'
-          : placed.why === 'twice' ? 'Another connector already holds this gap.' : placed.why === 'closed' ? 'That space inside the letter is closed now, so it can’t take a bar.'
+          : placed.why === 'twice' ? 'It overlaps another bar in this gap: move one of them up or down.' : placed.why === 'closed' ? 'That space inside the letter is closed now, so it can’t take a bar.'
           : 'No room for it here with the current letters.'}</p>}
         <div className="btn-row">
           <button type="button" className="btn sm" onClick={() => { p.update({ conns: v.conns.filter((_, j) => j !== i) }); p.onClose(); }}>Remove</button>
@@ -342,7 +352,8 @@ export function LetteredPartCard(p: PartCardProps) {
   if (p.part === 'letters') {
     return (
       <PartCardFrame title="Lettering" onClose={p.onClose}>
-        <p className="card-hint">{p.tool ? 'Placing a connector.' : p.editing ? 'Type to change the word on the ring.' : 'Click the letters to type.'}</p>
+        <p className="card-hint">{p.tool ? 'Placing a connector.' : p.editing ? 'Type to change the word on the ring, or here.' : 'Click the letters to type, or change the word here.'}</p>
+        <div className="gap-top"><WordField compact text={v.text} onChange={(text) => p.update({ text })} /></div>
         <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
         <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
         {v.text.trim().includes(' ') && (
@@ -352,6 +363,7 @@ export function LetteredPartCard(p: PartCardProps) {
           </div>
         )}
         <div className="gap-top"><Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} /></div>
+        <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
         <div className="gap-top"><ConnectorTool v={v} ring={p.ring} tool={p.tool} setTool={p.setTool} /></div>
       </PartCardFrame>
     );

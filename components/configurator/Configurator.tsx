@@ -11,6 +11,7 @@ import type { AnyRing } from '@/lib/rings/types';
 import { decodeDesign, encodeDesign } from '@/lib/share';
 import { ENGINE_VERSIONS } from '@/generated/engines';
 import { asset, DEPLOY_TARGET } from '@/lib/site';
+import { formatPrice } from '@/lib/money';
 import { LENSES, SURFACES } from '@/lib/studio';
 import { PANELS, PART_SECTION } from './panels';
 
@@ -33,7 +34,7 @@ const isPhone = () => window.innerWidth < MOBILE_BP;
 type Spot = { left: number; top: number; side: string };
 const CARD_TOP = 84, CARD_BOTTOM = 84, CARD_M = 20, CARD_GAP = 22, CARD_ROOM = 292 + CARD_M + 12;
 function cardSpot(ring: BBox | null, part: BBox | null, w: number, h: number, prev: string | null): Spot {
-  const W = window.innerWidth, H = window.innerHeight, freeR = W - (layoutInsets().right ?? 0);
+  const W = window.innerWidth, H = window.innerHeight, freeR = W - (layoutInsets(document.documentElement.dataset.panel === 'min').right ?? 0);
   const minX = CARD_M, maxX = Math.max(minX, freeR - CARD_M - w), minY = CARD_TOP, maxY = Math.max(minY, H - CARD_BOTTOM - h);
   const cx = (x: number) => Math.max(minX, Math.min(maxX, x)), cy = (y: number) => Math.max(minY, Math.min(maxY, y));
   if (!ring) return { left: minX, top: cy(96), side: 'none' };
@@ -58,12 +59,21 @@ function cardSpot(ring: BBox | null, part: BBox | null, w: number, h: number, pr
   return best;
 }
 
-/** Screen space the UI covers; the engine frames the ring in what is left. */
-function layoutInsets(): Insets {
+/** Screen space the UI covers; the engine frames the ring in what is left. With the panel minimised only the dock is
+    left (a pill at the top right on desktop, at the bottom on phones). */
+function layoutInsets(min = false): Insets {
   const w = window.innerWidth, h = window.innerHeight;
-  if (w >= MOBILE_BP) return { right: PANEL_W + Math.min(56, Math.max(20, w * 0.032)) + 24 };
-  return { top: 56, bottom: Math.round(h * SHEET_VH) + 12 };
+  if (w >= MOBILE_BP) return { right: min ? 0 : PANEL_W + Math.min(56, Math.max(20, w * 0.032)) + 24 };
+  return { top: 56, bottom: min ? 72 : Math.round(h * SHEET_VH) + 12 };
 }
+const mixInsets = (a: Insets, b: Insets, k: number): Insets => {
+  const o: Insets = {};
+  for (const key of ['top', 'right', 'bottom', 'left'] as const) {
+    const x = a[key] ?? 0, y = b[key] ?? 0;
+    if (x || y) o[key] = Math.round(x + (y - x) * k);
+  }
+  return o;
+};
 
 function readSharedDesign(ringId: string): Record<string, unknown> | null {
   try {
@@ -106,10 +116,14 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   const [editing, setEditing] = useState(false);
   const [focus, setFocus] = useState<{ section: string; nonce: number } | null>(null);
   const hintText = def.editableText ? 'Click the letters to type · Drag to rotate' : 'Click the ring to edit · Drag to rotate';
+  /* the options panel can be minimised to a small dock; the ring glides into the space it leaves */
+  const [minimised, setMinimised] = useState(false);
+  const minRef = useRef(false);
+  const minK = useRef(0);
   /* extra left inset while the part card is open (CSS px, glides) */
   const roomRef = useRef(0);
   const insetsNow = useCallback((): Insets => {
-    const b = layoutInsets();
+    const b = minK.current <= 0 ? layoutInsets(false) : minK.current >= 1 ? layoutInsets(true) : mixInsets(layoutInsets(false), layoutInsets(true), minK.current);
     return roomRef.current > 0 ? { ...b, left: (b.left ?? 0) + Math.round(roomRef.current) } : b;
   }, []);
   const paramsRef = useRef(params);
@@ -187,7 +201,10 @@ export function Configurator({ ringId }: { ringId: RingId }) {
           break;
         }
         setSelection({ part: s.part, index: s.index, pair: s.a != null && s.b != null ? { a: s.a, b: s.b } : null, barKey: s.key, bbox: s.bbox ?? null, nonce: Date.now() });
-        if (isPhone()) setFocus({ section: PART_SECTION[s.part] ?? s.part, nonce: Date.now() });
+        if (isPhone()) {
+          setMinimised(false);
+          setFocus({ section: PART_SECTION[s.part] ?? s.part, nonce: Date.now() });
+        }
         if (s.part === 'letters' && def.editableText) beginEditing(s.caret ?? null);
         else editRef.current?.blur();
         setHint(false);
@@ -226,7 +243,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   /* keep the ring framed beside the panel */
   useEffect(() => {
     const onResize = () => {
-      apiRef.current?.setInsets(layoutInsets());
+      apiRef.current?.setInsets(layoutInsets(minRef.current));
       apiRef.current?.setInsets(insetsNow(), { shiftOnly: true });
     };
     window.addEventListener('resize', onResize);
@@ -241,6 +258,16 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     const t = setTimeout(() => setHint(false), 7000);
     return () => clearTimeout(t);
   }, [uiOn]);
+
+  useEffect(() => {
+    minRef.current = minimised;
+    document.documentElement.dataset.panel = minimised ? 'min' : 'open';
+    const api = apiRef.current;
+    if (!api) return;
+    api.setInsets(layoutInsets(minimised));                  // the zoom eases to frame the ring in the new space
+    api.setInsets(insetsNow(), { shiftOnly: true });         // the shift glides there frame by frame (above)
+  }, [minimised, apiRef, insetsNow]);
+  const minimise = useCallback(() => setMinimised(true), []);
 
   /* clicking the ring in 3D: on as soon as the options appear (the part card waits for the full panel) */
   const full = phase === 'full';
@@ -309,7 +336,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         // an automatic bar: remember it as removed (Strength › Supports can restore it)
         e.preventDefault();
         const noBars = removeBar((paramsRef.current.noBars as string[] | undefined) ?? [], selection.barKey, ring?.bars);
-        if (!noBars) { say(`Up to ${MAX_REMOVED_BARS} bars can be removed one by one. Turn off Reinforce thin joints to remove them all.`); return; }
+        if (!noBars) { say(`Up to ${MAX_REMOVED_BARS} bars can be removed. Restore them in Strength › Supports to remove others.`); return; }
         closeSelection();
         setParams((p) => ({ ...p, noBars }));
         apiRef.current?.set({ noBars });
@@ -358,11 +385,16 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     if (Array.isArray(patch.conns) && before && patch.conns.length < before.length && selectionRef.current?.part === 'conn') closeSelection();
     if (Array.isArray(patch.noBars) && selectionRef.current?.part === 'bar') closeSelection();
     setParams((p) => ({ ...p, ...patch }));
-    apiRef.current?.set(patch);
-  }, [apiRef, closeSelection]);
+    // a size set back to "not chosen yet": the engine draws the preview size again
+    const sz = def.size;
+    apiRef.current?.set(sz && sz.key in patch && patch[sz.key] == null ? { ...patch, [sz.key]: sz.preview } : patch);
+  }, [apiRef, closeSelection, def]);
 
   /* part card: shown on desktop once the full panel is up; it fades out instead of vanishing */
   const cardWanted = full && !!selection && !isPhone();
+  /* phones have no room beside the ring: a tapped bar or connector gets its card at the top of the sheet instead
+     (the lettering and the band map to sections of the panel) */
+  const sheetSel = full && selection && (selection.part === 'conn' || selection.part === 'bar') && isPhone() ? selection : null;
   const [card, setCard] = useState<{ sel: Selection; leaving: boolean } | null>(null);
   useEffect(() => {
     if (cardWanted && selection) {
@@ -389,11 +421,20 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       last = now;
       // the ring makes room for the card (and takes it back when the card closes)
       const room = cardWantRef.current && !isPhone() ? CARD_ROOM : 0;
+      let moved = false;
       if (roomRef.current !== room) {
         roomRef.current += (room - roomRef.current) * (1 - Math.exp(-dt * 18));
         if (Math.abs(room - roomRef.current) < 1.5) roomRef.current = room;
-        api.setInsets(insetsNow(), { shiftOnly: true });
+        moved = true;
       }
+      // and glides into the space the panel leaves when it is minimised (and back)
+      const mk = minRef.current ? 1 : 0;
+      if (minK.current !== mk) {
+        minK.current += (mk - minK.current) * (1 - Math.exp(-dt * 9));
+        if (Math.abs(mk - minK.current) < 0.004) minK.current = mk;
+        moved = true;
+      }
+      if (moved) api.setInsets(insetsNow(), { shiftOnly: true });
       const el = cardRef.current;
       if (!el) {
         at = null;
@@ -465,7 +506,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         <div className={`loader${visible ? ' is-done' : ''}`} aria-hidden><i /></div>
       </div>
 
-      <div className={`panel${uiOn ? ' is-in' : ''}${phase === 'full' ? ' is-full' : ''}`} aria-hidden={!uiOn} inert={!uiOn}>
+      <div className={`panel${uiOn ? ' is-in' : ''}${phase === 'full' ? ' is-full' : ''}${minimised ? ' is-min' : ''}`} aria-hidden={!uiOn || minimised} inert={!uiOn || minimised}>
         {uiOn && (
           <Panel
             params={params}
@@ -484,9 +525,22 @@ export function Configurator({ ringId }: { ringId: RingId }) {
             tool={tool}
             setTool={setTool}
             actions={actions}
+            onMinimise={minimise}
+            selected={sheetSel ? (
+              <PartCard key={sheetSel.nonce} part={sheetSel.part} index={sheetSel.index} pair={sheetSel.pair} barKey={sheetSel.barKey} params={params} update={update}
+                ring={ring} structure={structure} editing={editing} onClose={() => closeSelection()} tool={tool} setTool={setTool} />
+            ) : null}
           />
         )}
       </div>
+      {uiOn && (
+        <button type="button" className={`dock${minimised ? ' is-on' : ''}`} onClick={() => setMinimised(false)} aria-hidden={!minimised} tabIndex={minimised ? 0 : -1}
+          aria-label="Show the ring options">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M2 4h7M12 4h2M2 8h2M7 8h7M2 12h9M14 12h0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /><circle cx="10.5" cy="4" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><circle cx="5.5" cy="8" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><circle cx="12.5" cy="12" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+          <span>Customise</span>
+          {price != null && <span className="dock-price">{formatPrice(price)}</span>}
+        </button>
+      )}
 
       {def.editableText && (
         <input

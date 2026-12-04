@@ -174,12 +174,12 @@ function putNum(key,v,step,min,max){v=Math.max(min,Math.min(max,Math.round(v/ste
 function putConnY(ci,y){
   const R=RING,c=st.conns[ci];if(!R||!c||!R.barD)return;const d=R.barD;let ny;
   if(c.l!=null){                                                 /* inside a letter: only through open space (itself left out) */
-    const it=letterInsts(R,c.l)[0];if(!it||!ringOpen(R))return;const open=ringOpenWithout(R,ci),gx=gxOf(it,c.x);
-    const s0=inNearest(R,it,gx,Math.round(R.H/2-y*R.ppm-it.Y-d.hbPx/2),d,open);if(s0<0)return;
+    const it=letterInsts(R,c.l)[0],open=ringOpenIn(R);if(!it||!open)return;const gx=gxOf(it,c.x);
+    const s0=inNearest(R,it,gx,Math.round(R.H/2-y*R.ppm-it.Y-d.hbPx/2),d,open,inBusy(R,ci));if(s0<0)return;
     ny=+connRowY(R,it.Y+s0+d.hbPx/2).toFixed(2);
   }else{
     const ji=connJoints(R,c.k)[0],jt=ji!=null?R.joints[ji]:null;if(!jt||!jt.rows)return;
-    const s0=connNearest(jt,Math.round(R.H/2-y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)return;
+    const s0=connNearest(jt,Math.round(R.H/2-y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap,gapBusy(R,ji,ci));if(s0<0)return;
     ny=+connRowY(R,jt.rows.Y+s0+d.hbPx/2).toFixed(2);
   }
   if(ny===c.y)return;
@@ -260,15 +260,16 @@ function ringPointAt(x,y){
     if(Math.hypot(px,pz)>=g.rin-0.02)return {u:Math.atan2(px,pz)/TAU+0.5,y:py};}
   return null;
 }
-/* where a connector would land for the pointer at pt: the nearest gap, at the nearest height where one fits.
-   Only an open gap takes one (gapOpen, m7): the pieces don't join by their shape, and no bar or connector closes it. */
+/* where a connector would land for the pointer at pt: the nearest gap, at the nearest height where one fits clear of
+   the connectors already there. Only an open gap takes one (gapOpen, m7): the pieces don't join by their shape, and no
+   automatic bar closes it. */
 function connCandidate(pt){
   const R=RING;if(!R||!R.barD||!pt||R.plan.mode==='plain')return null;const h=ringPointAt(pt[0],pt[1]);if(!h)return null;
   const x=h.u*R.W,d=R.barD,J=R.joints;let best=-1,bd=1e9;
   const inside=inLetterCandidate(R,x,h.y);if(inside)return inside;
   for(let i=0;i<J.length;i++){const dx=Math.abs((((x-J[i].x)%R.W)+R.W*1.5)%R.W-R.W/2);if(dx<bd){bd=dx;best=i;}}
   if(best<0||bd>0.8*R.cap||!J[best].rows||!gapOpen(R,best))return {hit:true};
-  const jt=J[best],s0=connNearest(jt,Math.round(R.H/2-h.y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)return {hit:true};
+  const jt=J[best],s0=connNearest(jt,Math.round(R.H/2-h.y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap,gapBusy(R,best,-1));if(s0<0)return {hit:true};
   const rect=connFit(jt,s0,d,R.plan.cap);
   return {hit:true,ji:best,k:R.plan.mode==='cyc'?best%R.plan.pieces.length:best,rect,y:+connRowY(R,rect.y0+d.hbPx/2).toFixed(2),a:jt.a,b:jt.b};
 }
@@ -278,19 +279,18 @@ function inLetterCandidate(R,x,y){
   for(let i=0;i<(R.inst||[]).length;i++){const it=R.inst[i];if(it.rec.ch===' ')continue;
     for(const o of [0,R.W,-R.W]){const gx=(x+o-it.X)/it.s,gr=Math.round(row-it.Y);
       if(gx<0||gx>=it.rec.w||!sidesAt(it.rec,gr,gx))continue;
-      const open=ringOpen(R);if(!open)return null;
+      const open=ringOpenIn(R);if(!open)return null;
       const want=Math.round(row-it.Y-d.hbPx/2),f0=inFit(R,it,gx,want,d,open);
       if(f0&&f0.closed)return {hit:true,closed:true};
-      const s0=inNearest(R,it,gx,want,d,open);if(s0<0)return {hit:true};
+      const s0=inNearest(R,it,gx,want,d,open,inBusy(R,-1));if(s0<0)return {hit:true};
       const rect=inFit(R,it,gx,s0,d,open),l=R.plan.mode==='cyc'?i%m:i;
       return {hit:true,l,x:+xOf(it,gx).toFixed(3),rect,y:+connRowY(R,rect.y0+d.hbPx/2).toFixed(2),a:it.rec.ch,b:null};}}
   return null;
 }
 function placeConn(c){
   const list=(st.conns||[]).slice();
-  let ci=c.l!=null?-1:list.findIndex(o=>o.k===c.k);        /* one connector per gap; inside a letter, open space decides */
-  if(ci<0&&list.length>=8){setTool(null);emit('tool',{tool:null,full:true});return;}
-  if(ci<0){list.push(c.l!=null?{l:c.l,x:c.x,y:c.y}:{k:c.k,y:c.y});ci=list.length-1;ui.pendingConn={ci,rect:c.rect};set({conns:list});emit('params',{conns:list});}
+  if(list.length>=8){setTool(null);emit('tool',{tool:null,full:true});return;}   /* a gap or space takes several (connCandidate keeps them apart) */
+  list.push(c.l!=null?{l:c.l,x:c.x,y:c.y}:{k:c.k,y:c.y});const ci=list.length-1;ui.pendingConn={ci,rect:c.rect};set({conns:list});emit('params',{conns:list});
   setTool(null);emit('tool',{tool:null});
   ui.sel='conn:'+ci;
   emit('select',{part:'conn',index:ci,bbox:bboxOf(ui.sel),a:c.a,b:c.b,inside:c.l!=null});
@@ -385,7 +385,10 @@ function drawGizmo(c,g,dragging){
   const P=GIZMO[partKind(ui.sel)];
   if(P){                                                              /* what it changes, always shown while selected */
     const txt=`${P.name} ${P.label(partIdx(ui.sel))}`;c.font=ui.style.font;const tw=c.measureText(txt).width;
-    const px=-d[1],py=d[0],side=px>0?1:-1,cx=mid[0]+px*side*(16+tw/2+8),cy=mid[1]+py*side*16;
+    /* beside the handle, on the side with room (phones are narrow); kept inside the view */
+    const Wv=c.canvas.clientWidth||c.canvas.width,half=tw/2+8,px=-d[1],py=d[0],at=sd=>mid[0]+px*sd*(16+half);
+    let side=px>0?1:-1;if(at(side)+half>Wv-6||at(side)-half<6)side=-side;
+    const cx=Math.min(Wv-6-half,Math.max(6+half,at(side))),cy=mid[1]+py*side*16;
     c.globalAlpha=hot?1:0.86;
     c.fillStyle=ui.style.labelBg;c.beginPath();c.roundRect(cx-tw/2-8,cy-11,tw+16,22,11);c.fill();
     c.fillStyle=hot?ui.style.accent:ui.style.label;c.textAlign='center';c.textBaseline='middle';c.fillText(txt,cx,cy+0.5);

@@ -5,7 +5,7 @@
    returned api with  api.set({...}).  Everything it reports goes through  on(type, data):
      ready · busy · ring · structure · analysis · volume · samples · stl · interact · hover · select · params · error
    See HANDOFF.md §10 for the full contract. */
-const ENGINE={id:'lettered',version:2};
+const ENGINE={id:'lettered',version:3};
 let host={on:null},mounted=false;
 const emit=(type,data)=>{if(host.on)try{host.on(type,data);}catch(e){console.error(e);}};
 /* ---------------------------------------------------------------- fonts */
@@ -26,19 +26,26 @@ async function loadFonts(){
 }
 /* ---------------------------------------------------------------- state */
 const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,bandFit:false,
-  metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
+  metal:'yellow18',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
   conns:[],noBars:[]};
 /* UK (BS 6820) ring sizes: A = 0, B = 1, ... in half-size steps; inside circumference 37.5 mm + 1.25 mm a size */
 const ukDiameter=k=>(37.5+1.25*k)/Math.PI;
 const usToUk=us=>Math.round(((11.63+0.8128*us)*Math.PI-37.5)/1.25*2)/2;
 const ukLabel=k=>{const i=Math.floor(k),l='ABCDEFGHIJKLMNOPQRSTUVWXYZ';return (i<26?l[i]:'Z+'+(i-25))+(k-i>=0.5?'½':'');};
+/* one entry per colour + grade. f0 = reflectance at normal incidence (lower carats are paler, 22ct is richer);
+   yld = yield strength in MPa of the cast alloy, used for the stress view; dens in g/cm³ */
 const METALS={
-  yellow:{n:'Yellow gold',f0:[1.0,0.74,0.30],yld:170,dens:15.6,c:'linear-gradient(135deg,#ffe9a8,#d9a63a 55%,#8f661b)'},
-  rose:{n:'Rose gold',f0:[0.95,0.55,0.42],yld:190,dens:15.0,c:'linear-gradient(135deg,#ffd9c9,#d89480 55%,#8f5444)'},
-  white:{n:'White gold',f0:[0.90,0.88,0.84],yld:200,dens:15.8,c:'linear-gradient(135deg,#ffffff,#cfcac1 55%,#8d8981)'},
-  platinum:{n:'Platinum',f0:[0.73,0.71,0.68],yld:160,dens:20.5,c:'linear-gradient(135deg,#f2f0ee,#aaa8a4 55%,#6b6965)'},
-  silver:{n:'Silver',f0:[0.96,0.95,0.92],yld:120,dens:10.4,c:'linear-gradient(135deg,#ffffff,#d6d6d6 55%,#8e8e8e)'},
-  black:{n:'Black steel',f0:[0.14,0.14,0.15],yld:220,dens:8.0,c:'linear-gradient(135deg,#6a6a6e,#26262a 55%,#0b0b0d)'}
+  yellow9:{n:'9ct yellow gold',f0:[0.94,0.78,0.48],yld:280,dens:11.1,c:'linear-gradient(135deg,#fbecc0,#d2ae62 55%,#8a6a2c)'},
+  yellow14:{n:'14ct yellow gold',f0:[0.97,0.76,0.39],yld:250,dens:13.0,c:'linear-gradient(135deg,#feeab4,#d6aa4c 55%,#8c6824)'},
+  yellow18:{n:'18ct yellow gold',f0:[1.0,0.74,0.30],yld:170,dens:15.5,c:'linear-gradient(135deg,#ffe9a8,#d9a63a 55%,#8f661b)'},
+  yellow22:{n:'22ct yellow gold',f0:[1.0,0.70,0.22],yld:110,dens:17.8,c:'linear-gradient(135deg,#ffe49a,#dc9c26 55%,#8f5e10)'},
+  white9:{n:'9ct white gold',f0:[0.87,0.85,0.80],yld:290,dens:11.9,c:'linear-gradient(135deg,#fbfaf6,#c9c3b6 55%,#88837a)'},
+  white18:{n:'18ct white gold',f0:[0.90,0.88,0.84],yld:200,dens:15.6,c:'linear-gradient(135deg,#ffffff,#cfcac1 55%,#8d8981)'},
+  rose9:{n:'9ct rose gold',f0:[0.95,0.60,0.48],yld:300,dens:11.1,c:'linear-gradient(135deg,#ffdccd,#d99c88 55%,#8f5a48)'},
+  rose18:{n:'18ct rose gold',f0:[0.95,0.55,0.42],yld:190,dens:15.1,c:'linear-gradient(135deg,#ffd9c9,#d89480 55%,#8f5444)'},
+  platinum:{n:'Platinum',f0:[0.73,0.71,0.68],yld:160,dens:20.7,c:'linear-gradient(135deg,#f2f0ee,#aaa8a4 55%,#6b6965)'},
+  silver:{n:'Sterling silver',f0:[0.96,0.95,0.92],yld:120,dens:10.4,c:'linear-gradient(135deg,#ffffff,#d6d6d6 55%,#8e8e8e)'},
+  'silver-tr':{n:'Tarnish-resistant silver',f0:[0.95,0.95,0.93],yld:140,dens:10.3,c:'linear-gradient(135deg,#ffffff,#dadad8 55%,#909090)'}
 };
 const FINISH={polished:{n:'Polished',r:0.05},satin:{n:'Satin',r:0.26},matte:{n:'Matte',r:0.48}};
 const SURF={
@@ -52,7 +59,7 @@ function mount(opts){
 if(mounted)throw new Error('The Lettered engine is already mounted; dispose() it first.');
 host=opts||{};
 /* -------------------------------------------------------- ring geometry */
-const barT=()=>Math.min(st.thick,Math.max(1.3,0.5*st.thick));   /* radial depth of bars and connectors: ≥ 1.3 mm */
+const barT=()=>Math.min(st.thick,Math.max(1.0,0.5*st.thick));   /* radial depth of bars and connectors: 1 mm (half the depth on deep letters) */
 const grvD=()=>st.bevel?Math.min(0.24,0.13*st.thick):0;
 function geometry(){
   const D=ukDiameter(st.uk), rin=D/2, rout=rin+st.thick, rmid=(rin+rout)/2, Cmid=2*Math.PI*rmid;
@@ -183,7 +190,7 @@ function rasterize(g,plan){
      connectors inside letters, each only into open space (m7) */
   let R0=null;
   {R0={W,H,ppm:g.ppm,plan,joints:info.joints,inst,barD:barDims(g.ppm,cap/g.ppm)};
-    info.conns=placeConns(R0,cx[2]);
+    info.conns=placeConns(R0,cx[2]);R0.conns=info.conns;
     info.needJob=plan.mode==='plain'?null:needDecide(R0,cx);
     info.autoBars=placeAutoBars(R0,cx[2]);
     if(plan.mode!=='plain'&&info.conns.some(c=>c.l!=null)){info.occIn=occFromCanvases(cx,W,H);placeInConns(R0,cx[2],info.conns,info.occIn.slice());}

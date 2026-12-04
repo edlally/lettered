@@ -7,14 +7,36 @@ export const FONTS = [
   { id: 'archivo', label: 'Block' },
 ] as const;
 
-export const METALS = [
-  { id: 'yellow', label: 'Yellow gold', swatch: 'linear-gradient(135deg,#ffe9a8,#d9a63a 55%,#8f661b)', density: 15.6 },
-  { id: 'rose', label: 'Rose gold', swatch: 'linear-gradient(135deg,#ffd9c9,#d89480 55%,#8f5444)', density: 15.0 },
-  { id: 'white', label: 'White gold', swatch: 'linear-gradient(135deg,#ffffff,#cfcac1 55%,#8d8981)', density: 15.8 },
-  { id: 'platinum', label: 'Platinum', swatch: 'linear-gradient(135deg,#f2f0ee,#aaa8a4 55%,#6b6965)', density: 20.5 },
-  { id: 'silver', label: 'Silver', swatch: 'linear-gradient(135deg,#ffffff,#d6d6d6 55%,#8e8e8e)', density: 10.4 },
-  { id: 'black', label: 'Black steel', swatch: 'linear-gradient(135deg,#6a6a6e,#26262a 55%,#0b0b0d)', density: 8.0 },
+/* Metals are picked in two steps: the colour (a swatch), then the grade (carat, or the kind of silver). Each metal id is
+   one colour + grade; densities are typical published values (g/cm³) for casting alloys of that grade. */
+export const METAL_FAMILIES = [
+  { id: 'yellow', label: 'Yellow gold', swatch: 'linear-gradient(135deg,#ffe9a8,#d9a63a 55%,#8f661b)' },
+  { id: 'white', label: 'White gold', swatch: 'linear-gradient(135deg,#ffffff,#cfcac1 55%,#8d8981)' },
+  { id: 'rose', label: 'Rose gold', swatch: 'linear-gradient(135deg,#ffd9c9,#d89480 55%,#8f5444)' },
+  { id: 'platinum', label: 'Platinum', swatch: 'linear-gradient(135deg,#f2f0ee,#aaa8a4 55%,#6b6965)' },
+  { id: 'silver', label: 'Silver', swatch: 'linear-gradient(135deg,#ffffff,#d6d6d6 55%,#8e8e8e)' },
 ] as const;
+export type MetalFamily = (typeof METAL_FAMILIES)[number]['id'];
+const metal = <I extends string>(id: I, family: MetalFamily, grade: string, label: string, swatch: string, density: number) =>
+  ({ id, family, grade, label, swatch, density }) as const;
+export const METALS = [
+  metal('yellow9', 'yellow', '9ct', '9ct yellow gold', 'linear-gradient(135deg,#fbecc0,#d2ae62 55%,#8a6a2c)', 11.1),
+  metal('yellow14', 'yellow', '14ct', '14ct yellow gold', 'linear-gradient(135deg,#feeab4,#d6aa4c 55%,#8c6824)', 13.0),
+  metal('yellow18', 'yellow', '18ct', '18ct yellow gold', 'linear-gradient(135deg,#ffe9a8,#d9a63a 55%,#8f661b)', 15.5),
+  metal('yellow22', 'yellow', '22ct', '22ct yellow gold', 'linear-gradient(135deg,#ffe49a,#dc9c26 55%,#8f5e10)', 17.8),
+  metal('white9', 'white', '9ct', '9ct white gold', 'linear-gradient(135deg,#fbfaf6,#c9c3b6 55%,#88837a)', 11.9),
+  metal('white18', 'white', '18ct', '18ct white gold', 'linear-gradient(135deg,#ffffff,#cfcac1 55%,#8d8981)', 15.6),
+  metal('rose9', 'rose', '9ct', '9ct rose gold', 'linear-gradient(135deg,#ffdccd,#d99c88 55%,#8f5a48)', 11.1),
+  metal('rose18', 'rose', '18ct', '18ct rose gold', 'linear-gradient(135deg,#ffd9c9,#d89480 55%,#8f5444)', 15.1),
+  metal('platinum', 'platinum', '950', 'Platinum', 'linear-gradient(135deg,#f2f0ee,#aaa8a4 55%,#6b6965)', 20.7),
+  metal('silver', 'silver', 'Sterling', 'Sterling silver', 'linear-gradient(135deg,#ffffff,#d6d6d6 55%,#8e8e8e)', 10.4),
+  metal('silver-tr', 'silver', 'Tarnish-resistant', 'Tarnish-resistant silver', 'linear-gradient(135deg,#ffffff,#dadad8 55%,#909090)', 10.3),
+] as const;
+export type MetalId = (typeof METALS)[number]['id'];
+/** The grade picked when the customer switches colour: the same carat if that colour has it, else 18ct / sterling. */
+export const FAMILY_DEFAULT: Record<MetalFamily, MetalId> = { yellow: 'yellow18', white: 'white18', rose: 'rose18', platinum: 'platinum', silver: 'silver' };
+/** Metal ids from before the carats (designs saved by version 2). Black steel is no longer made: those designs are refused. */
+const OLD_METAL: Record<string, MetalId | null> = { yellow: 'yellow18', rose: 'rose18', white: 'white18', platinum: 'platinum', silver: 'silver', black: null };
 
 export const FINISHES = [
   { id: 'polished', label: 'Polished' },
@@ -33,7 +55,7 @@ export const cleanText = (v: string) => v.toUpperCase().replace(/[^A-Z0-9 &+\-#/
 
 /* ── Ring sizes ── UK (BS 6820) letters are the main scale: A = 0, B = 1, … in half sizes; the inside circumference is
    37.5 mm + 1.25 mm a size (the engine uses the same formula). EU sizes are the circumference in mm; US sizes are shown
-   alongside, to the nearest quarter. The preview is drawn at UK N until the customer picks a size in the bag. */
+   alongside, to the nearest quarter. The preview is drawn at UK N until the customer picks a size (Design tab or bag). */
 export const PREVIEW_UK = 13;
 export const ukCircumference = (uk: number) => 37.5 + 1.25 * uk;
 export const ringDiameter = (uk: number) => ukCircumference(uk) / Math.PI;
@@ -49,6 +71,9 @@ export const usLabel = (uk: number) => quarters(usSize(uk));
 export const sizeAlso = (uk: number) => `EU\u00a0${euSize(uk)} · US\u00a0${usLabel(uk)}`;
 /** The sizes a customer can pick (F to Z, in half sizes). */
 export const UK_SIZES: number[] = Array.from({ length: 41 }, (_, i) => 5 + i / 2);
+/** The sizes as the customer sees them: UK letter, the inside diameter (for anyone who doesn't know their size) and
+    the EU / US equivalents. */
+export const SIZE_OPTIONS = UK_SIZES.map((uk) => ({ value: uk, label: ukLabel(uk), diameter: `${ringDiameter(uk).toFixed(1)}\u00a0mm`, also: sizeAlso(uk) }));
 /** Older links and bags carried US sizes. */
 export const usToUk = (us: number) => Math.round(((((11.63 + 0.8128 * us) * Math.PI) - 37.5) / 1.25) * 2) / 2;
 
@@ -94,7 +119,7 @@ export const letteredSchema = z.strictObject({
   repeat: z.boolean(),
   font: z.enum(ids(FONTS)).catch('archivo'), // links and bags from before Block became the only style still open
   gap: z.enum(ids(GAPS)),
-  /** UK size; null until the customer picks one in the bag (checkout asks for it). */
+  /** UK size; null until the customer picks one (Design tab or bag; checkout asks for it). */
   uk: stepped(RANGES.uk).nullable(),
   width: stepped(RANGES.width),
   thick: stepped(RANGES.thick),
@@ -112,18 +137,24 @@ export type LetteredDesign = z.infer<typeof letteredSchema>;
 
 export const LETTERED_DEFAULTS: LetteredDesign = {
   text: 'FOREVER', repeat: false, font: 'archivo', gap: 'low', uk: null, width: 7, thick: 1.8, shank: 45, bandFit: false,
-  metal: 'yellow', finish: 'polished', bars: true, bevel: true, conns: [], noBars: [],
+  metal: 'yellow18', finish: 'polished', bars: true, bevel: true, conns: [], noBars: [],
 };
 
-/** Version 1 designs: US sizes, letter depth from 1.2 mm, apostrophes, no connectors. */
+/** Version 1 designs: US sizes, letter depth from 1.2 mm, apostrophes, no connectors. Version 2: metals without carats
+    (and bars at least 1.3 mm, which the engine now draws at 1 mm). */
 function migrate(d: Record<string, unknown>, from: number): Record<string, unknown> | null {
-  if (from !== 1 || !d || typeof d !== 'object') return null;
-  const { us, ...rest } = d as Record<string, unknown> & { us?: unknown };
-  const text = typeof rest.text === 'string' ? rest.text : '';
-  if (cleanText(text) !== text) return null; // an apostrophe: the letters (and the price) would change
-  const thick = typeof rest.thick === 'number' ? Math.max(RANGES.thick.min, rest.thick) : rest.thick;
-  const uk = typeof us === 'number' ? Math.min(RANGES.uk.max, Math.max(RANGES.uk.min, usToUk(us))) : null;
-  return { ...rest, thick, uk, conns: [], noBars: [], bandFit: false };
+  if (!d || typeof d !== 'object' || from < 1 || from > 2) return null;
+  let rest = d;
+  if (from === 1) {
+    const { us, ...r } = d as Record<string, unknown> & { us?: unknown };
+    const text = typeof r.text === 'string' ? r.text : '';
+    if (cleanText(text) !== text) return null; // an apostrophe: the letters (and the price) would change
+    const thick = typeof r.thick === 'number' ? Math.max(RANGES.thick.min, r.thick) : r.thick;
+    const uk = typeof us === 'number' ? Math.min(RANGES.uk.max, Math.max(RANGES.uk.min, usToUk(us))) : null;
+    rest = { ...r, thick, uk, conns: [], noBars: [], bandFit: false };
+  }
+  const m = typeof rest.metal === 'string' ? OLD_METAL[rest.metal] : undefined;
+  return m ? { ...rest, metal: m } : null;
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -133,7 +164,13 @@ function migrate(d: Record<string, unknown>, from: number): Record<string, unkno
 export const PRICING = {
   baseGBP: 145, // casting, hand finishing, packaging
   metalAllowance: 1.12, // extra metal for sprues and finishing loss
-  ratePerGramGBP: { yellow: 72, rose: 72, white: 76, platinum: 42, silver: 1.8, black: 0.6 } as Record<LetteredDesign['metal'], number>,
+  /* GUESSES (Dec 2026): about the fine-metal content at ~£100/g gold, with a little more for the white golds */
+  ratePerGramGBP: {
+    yellow9: 39, yellow14: 60, yellow18: 76, yellow22: 93,
+    white9: 42, white18: 80,
+    rose9: 39, rose18: 76,
+    platinum: 44, silver: 1.9, 'silver-tr': 2.6,
+  } as Record<LetteredDesign['metal'], number>,
   roundUpToGBP: 5,
 };
 
@@ -148,7 +185,7 @@ const label = <T extends readonly { id: string; label: string }[]>(list: T, id: 
 
 export const lettered: RingDefinition<LetteredDesign> = {
   id: 'lettered',
-  version: 2,
+  version: 3,
   name: 'Lettered',
   tagline: 'Rings built from the letters themselves',
   engine: 'lettered.js',
@@ -159,7 +196,8 @@ export const lettered: RingDefinition<LetteredDesign> = {
   migrate,
   size: {
     key: 'uk',
-    options: UK_SIZES.map((uk) => ({ value: uk, label: ukLabel(uk), also: sizeAlso(uk) })),
+    preview: PREVIEW_UK,
+    options: SIZE_OPTIONS,
     /* volume grows roughly with the mid-line circumference of the band */
     volumeScale: (d, to) => {
       const from = d.uk ?? PREVIEW_UK, rmid = (uk: number) => ringDiameter(uk) / 2 + d.thick / 2;
