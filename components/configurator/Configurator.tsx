@@ -307,6 +307,8 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   const closeSelection = useCallback((tellEngine = true) => {
     if (tellEngine) apiRef.current?.select(null);
     editRef.current?.blur();
+    // closing a part's card (×, Esc, a click off the ring) brings back a minimised panel (owner, 2026-12-04)
+    if (selectionRef.current && minRef.current) setMinimised(false);
     setSelection(null);
     setEditing(false);
   }, [apiRef]);

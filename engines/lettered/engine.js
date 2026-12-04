@@ -48,10 +48,16 @@ const METALS={
   'silver-tr':{n:'Tarnish-resistant silver',f0:[0.95,0.95,0.93],yld:140,dens:10.3,c:'linear-gradient(135deg,#ffffff,#dadad8 55%,#909090)'}
 };
 const FINISH={polished:{n:'Polished',r:0.05},satin:{n:'Satin',r:0.26},matte:{n:'Matte',r:0.48}};
+/* Studio surfaces. alb/rough: the floor; hi/lo: the backdrop seen directly (top / horizon); amb + envI: the light.
+   key 1 = the high-key white studio (envKey: a bright sweep and big soft scrims), 0 = the original softbox rig (envMap).
+   Floor gloss: Fresnel f0 + fr·(1-cos)^5 (0.03 + 0.5 = the matte sheen); tex scales the floor's texture (1 = full);
+   near tints the floor close to the camera (seen directly); vig = vignette strength. */
 const SURF={
-  studio:{alb:[0.42,0.41,0.40],rough:0.82,hi:[0.50,0.50,0.51],lo:[0.36,0.36,0.37],amb:[0.07,0.07,0.075],envI:0.85},
-  onyx:{alb:[0.018,0.018,0.02],rough:0.3,hi:[0.05,0.05,0.056],lo:[0.012,0.012,0.014],amb:[0.045,0.045,0.05],envI:1.0},
-  blush:{alb:[0.52,0.34,0.31],rough:0.82,hi:[0.50,0.34,0.32],lo:[0.34,0.22,0.21],amb:[0.34,0.27,0.27],envI:1.0}
+  /* 2026-12-04, from the owner's reference photo: bright white studio, glossy white floor with a soft reflection of
+     the ring, cool white above, a faint warm tint in the foreground, very soft light */
+  studio:{alb:[0.86,0.855,0.85],rough:0.2,hi:[1.02,1.14,1.36],lo:[1.62,1.6,1.56],amb:[0,0,0],envI:1.0,key:1,f0:0.14,fr:0.86,tex:0.22,near:[1.04,0.975,0.95],vig:0.16,see:0.5},
+  onyx:{alb:[0.018,0.018,0.02],rough:0.3,hi:[0.05,0.05,0.056],lo:[0.012,0.012,0.014],amb:[0.045,0.045,0.05],envI:1.0,key:0,f0:0.03,fr:0.5,tex:1,near:[1,1,1],vig:0.55,see:1},
+  blush:{alb:[0.52,0.34,0.31],rough:0.82,hi:[0.50,0.34,0.32],lo:[0.34,0.22,0.21],amb:[0.34,0.27,0.27],envI:1.0,key:0,f0:0.03,fr:0.5,tex:1,near:[1,1,1],vig:0.55,see:1}
 };
 
 /* ------------------------------------------------------------------ mount: everything below is per mounted canvas */
@@ -300,6 +306,7 @@ uniform sampler2D uStress;
 uniform vec3 uF0; uniform float uRough;
 uniform vec3 uFloorAlb; uniform float uFloorRough;
 uniform vec3 uBgLo,uBgHi,uAmb; uniform float uEnvI;
+uniform float uKey,uFloorF0,uFloorFr,uFloorTex,uFloorSee; uniform vec3 uNearTint;
 out vec4 outc;
 const float PI=3.14159265359;
 uint rs;
@@ -353,7 +360,18 @@ float rectL(vec3 d,vec3 c,vec3 up,vec2 hf,float soft){
   vec2 p=vec2(dot(d,t),dot(d,b))/z; vec2 q=abs(p)-hf; float m=max(q.x,q.y);
   return 1.0-smoothstep(-soft,soft,m);
 }
+/* high-key white studio (key 1): the sweep a little dimmer than the lit backdrop, a big soft scrim overhead, a softbox
+   either side for the metal's highlights and a glow off the backdrop. Large and soft, so it converges fast. */
+vec3 envKey(vec3 d){
+  vec3 col=mix(vec3(0.10,0.098,0.095),vec3(0.06,0.066,0.078),smoothstep(-0.2,0.75,d.y));   /* the room: darker grey, cooler above (the metal's grey edges) */
+  col+=vec3(1.0,0.99,0.97)*4.3*rectL(d,normalize(vec3(0.0,1.0,0.15)),vec3(0,0,1),vec2(1.3,1.0),0.6);   /* overhead scrim */
+  col+=vec3(1.0,0.985,0.96)*3.2*rectL(d,normalize(vec3(-0.85,0.5,0.7)),vec3(0,1,0),vec2(0.55,0.8),0.3);
+  col+=vec3(0.96,0.98,1.0)*3.2*rectL(d,normalize(vec3(0.9,0.35,0.3)),vec3(0,1,0),vec2(0.3,0.85),0.2);
+  col+=vec3(1.0)*1.4*rectL(d,normalize(vec3(0.1,0.25,-1.0)),vec3(0,1,0),vec2(1.4,0.3),0.3);
+  return col*uEnvI;
+}
 vec3 envMap(vec3 d){
+  if(uKey>0.5)return envKey(d);
   vec3 col=uAmb*(0.55+0.45*smoothstep(-0.3,0.9,d.y));
   col+=vec3(1.0,0.97,0.92)*7.0*rectL(d,normalize(vec3(0.0,1.0,0.12)),vec3(0,0,1),vec2(0.85,0.55),0.18);
   col+=vec3(1.0,0.95,0.88)*9.0*rectL(d,normalize(vec3(-0.85,0.55,0.8)),vec3(0,1,0),vec2(0.40,0.65),0.12);
@@ -387,15 +405,16 @@ float vnoise(vec2 x){vec2 i=floor(x),f=fract(x),u=f*f*(3.0-2.0*f);
   return mix(mix(h21(i),h21(i+vec2(1,0)),u.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),u.x),u.y);}
 float fbm3(vec2 x){return 0.5*vnoise(x)+0.3*vnoise(x*2.07+11.3)+0.2*vnoise(x*4.13+5.7);}
 void floorMat(vec2 x,inout vec3 N,inout float rough,inout vec3 alb){
+  float tx=uFloorTex;                                             /* 1 = full texture; the white studio keeps a trace */
   float patchy=smoothstep(0.38,0.78,fbm3(x*(1.0/38.0)));        /* ~4 cm patches */
-  rough*=0.84+0.6*patchy;
-  alb*=1.0+0.07*(fbm3(x*(1.0/7.0)+31.0)-0.5);                    /* faint mottling, about ±3 % */
-  vec2 c=x-vec2(-6.0,4.0);alb*=0.88+0.18*exp(-dot(c,c)*(1.0/7200.0));   /* soft studio light pool under the ring */
+  rough*=mix(1.0,0.84+0.6*patchy,tx);
+  alb*=1.0+tx*0.07*(fbm3(x*(1.0/7.0)+31.0)-0.5);                 /* faint mottling, about ±3 % */
+  vec2 c=x-vec2(-6.0,4.0);alb*=mix(1.0,0.88+0.18*exp(-dot(c,c)*(1.0/7200.0)),tx);   /* soft studio light pool under the ring */
   vec2 d=vec2(0.62,-0.78);float u=dot(x,d),w=0.5+0.5*sin((dot(x,vec2(0.78,0.62))+6.0*fbm3(x*0.02))*0.2618);
-  alb*=1.0+0.06*smoothstep(0.35,0.75,w)*smoothstep(15.0,60.0,u)*(1.0-smoothstep(110.0,220.0,u));   /* faint gobo light slats */
+  alb*=1.0+tx*0.06*smoothstep(0.35,0.75,w)*smoothstep(15.0,60.0,u)*(1.0-smoothstep(110.0,220.0,u));   /* faint gobo light slats */
   vec2 g=x*(1.0/0.42);const float e=0.25;                        /* micro-grain, ~0.4 mm */
   float n0=vnoise(g),nx=vnoise(g+vec2(e,0.0)),nz=vnoise(g+vec2(0.0,e));
-  float k=0.012*(0.6+0.8*patchy);
+  float k=tx*0.012*(0.6+0.8*patchy);
   N=normalize(vec3(-(nx-n0)/e*k,1.0,-(nz-n0)/e*k));
 }
 
@@ -408,7 +427,7 @@ vec3 heatCol(float u){
   return pow(c,vec3(2.2));
 }
 vec3 trace(vec3 ro,vec3 rd){
-  vec3 L=vec3(0.0),T=vec3(1.0); float fog=0.0; vec3 bgc=bgPrimary(rd);
+  vec3 L=vec3(0.0),T=vec3(1.0); float fog=0.0; vec3 bgc=bgPrimary(rd); bool viaRing=false;
   for(int b=0;b<8;b++){
     if(b>=uMaxB)break;
     float tR=1e9; vec3 nR=vec3(0.0); vec3 heatAlb=vec3(0.0);
@@ -428,14 +447,16 @@ vec3 trace(vec3 ro,vec3 rd){
     if(tR>=1e8&&tF>=1e8){ L+=T*(b==0?bgc:envMap(rd)); break; }
     vec3 p,N; bool floorHit=tF<tR;
     float fRough=uFloorRough; vec3 fAlb=uFloorAlb;
-    if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0)fog=1.0-exp(-tF/uFogD); floorMat(p.xz,N,fRough,fAlb);}
-    else{p=ro+rd*tR;N=nR;}
+    if(floorHit){p=ro+rd*tF;N=vec3(0,1,0); if(b==0){fog=1.0-exp(-tF/uFogD);fAlb*=mix(uNearTint,vec3(1.0),smoothstep(0.55*uFocus,1.15*uFocus,tF));} floorMat(p.xz,N,fRough,fAlb);}
+    else{p=ro+rd*tR;N=nR;viaRing=true;}
+    /* the floor as the metal sees it is a shade darker: a white set still gives the ring dark edges (photographers flag it) */
+    if(floorHit&&viaRing)T*=uFloorSee;
     vec3 V=-rd; if(dot(N,V)<0.0)N=-N;
     vec3 tt,bt; basis(N,tt,bt);
     vec3 Vt=vec3(dot(V,tt),dot(V,bt),dot(V,N));
     if(floorHit||uHeat>0.5){
       float frg=floorHit?fRough:0.3; vec3 fal=floorHit?fAlb:heatAlb*0.92;
-      float F=floorHit?0.03+0.5*pow(1.0-max(Vt.z,0.0),5.0):0.04+0.96*pow(1.0-max(Vt.z,0.0),5.0);   /* matte floor: faint sheen only */
+      float F=floorHit?uFloorF0+uFloorFr*pow(1.0-max(Vt.z,0.0),5.0):0.04+0.96*pow(1.0-max(Vt.z,0.0),5.0);   /* floor gloss per surface (matte: faint sheen only) */
       if(rnd()<F){
         float al=max(frg*frg,0.003);
         vec3 Ht=sampleVNDF(Vt,al,vec2(rnd(),rnd())); vec3 Lt=reflect(-Vt,Ht);
@@ -495,12 +516,12 @@ void main(){
 }`;
 
 const FS_DISP=`#version 300 es
-precision highp float; uniform sampler2D uAcc; uniform vec2 uRes; uniform float uExp; out vec4 o;
+precision highp float; uniform sampler2D uAcc; uniform vec2 uRes; uniform float uExp,uVig; out vec4 o;
 vec3 aces(vec3 x){return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);}
 void main(){
   vec3 c=texelFetch(uAcc,ivec2(gl_FragCoord.xy),0).rgb*uExp;
   c=aces(c); c=pow(c,vec3(1.0/2.2));
-  vec2 q=gl_FragCoord.xy/uRes-0.5; c*=1.0-0.55*dot(q,q);
+  vec2 q=gl_FragCoord.xy/uRes-0.5; c*=1.0-uVig*dot(q,q);
   float n=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453); c+=(n-0.5)/255.0;
   o=vec4(c,1.0);
 }`;
@@ -637,7 +658,7 @@ function renderPass(){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,sdfTex);gl.uniform1i(P.uSDF,0);
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,targets[cur].tex);gl.uniform1i(P.uPrev,1);
   gl.uniform2f(P.uRes,rw,rh);gl.uniform1f(P.uCount,count);gl.uniform1ui(P.uSeed,(count*2654435761+((Math.random()*4294967295)>>>0))>>>0);
-  gl.uniform1i(P.uMaxB,draft?5:7);
+  gl.uniform1i(P.uMaxB,sf.key?(draft?4:6):(draft?5:7));   /* bright studio: soft light converges in fewer bounces */
   setU(P,'uCam',pos);setU(P,'uRight',r);setU(P,'uUp',up);setU(P,'uFwd',f);
   setU(P,'uTan',Math.tan(0.2));setU(P,'uShift',shiftNDC());setU(P,'uFocus',Math.max(1,cam.dist));
   if(fishMix>0){const g=fishGeom();setU(P,'uFishF',g.f);setU(P,'uFishEdge',g.edge);setU(P,'uAperture',st.dof*(cam.dist/90)*lerp(1,g.f*Math.tan(0.2),fishMix));}
@@ -647,13 +668,14 @@ function renderPass(){
   setU(P,'uHeat',st.heat?1:0);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,stressTex);gl.uniform1i(P.uStress,2);
   setU(P,'uBoundR',ringInfo.boundR||ringInfo.rout+0.4);setU(P,'uBoundH',ringInfo.boundH);setU(P,'uCy',ringInfo.cy);setU(P,'uStanding',ringInfo.standing);
   setU(P,'uF0',mt.f0);setU(P,'uRough',FINISH[st.finish].r);
+  setU(P,'uKey',sf.key);setU(P,'uFloorF0',sf.f0);setU(P,'uFloorFr',sf.fr);setU(P,'uFloorTex',sf.tex);setU(P,'uNearTint',sf.near);setU(P,'uFloorSee',sf.see);
   setU(P,'uFloorAlb',sf.alb);setU(P,'uFloorRough',sf.rough);setU(P,'uBgLo',sf.lo);setU(P,'uBgHi',sf.hi);setU(P,'uAmb',sf.amb);setU(P,'uEnvI',sf.envI);
   gl.drawArrays(gl.TRIANGLES,0,3);cur^=1;count++;
 }
 function displayPT(){
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,rw,rh);gl.useProgram(DISP.p);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,targets[cur].tex);gl.uniform1i(DISP.u.uAcc,0);
-  gl.uniform2f(DISP.u.uRes,rw,rh);gl.uniform1f(DISP.u.uExp,st.exposure);gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.uniform2f(DISP.u.uRes,rw,rh);gl.uniform1f(DISP.u.uExp,st.exposure);gl.uniform1f(DISP.u.uVig,SURF[st.surface].vig);gl.drawArrays(gl.TRIANGLES,0,3);
 }
 let last=performance.now(),dtAcc=0,dtN=0,fc=0,alive=true,lastSamples=-1;
 function frame(now){

@@ -70,7 +70,7 @@ function MetalPicker({ value, onChange }: { value: MetalId; onChange: (m: MetalI
   );
 }
 
-/** Ring size with the inside diameter beside each, for anyone who doesn't know their size; also editable in the bag. */
+/** Ring size: UK, with the EU and US equivalents and the inside diameter beside each (owner, 2026-12-04); also editable in the bag. */
 function SizePicker({ uk, onChange }: { uk: number | null; onChange: (uk: number | null) => void }) {
   return (
     <>
@@ -78,11 +78,11 @@ function SizePicker({ uk, onChange }: { uk: number | null; onChange: (uk: number
         <select className="select" value={uk == null ? '' : String(uk)} aria-label="Ring size"
           onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}>
           <option value="">Not sure yet</option>
-          {SIZE_OPTIONS.map((o) => <option key={o.value} value={String(o.value)}>{`${o.label}  ·  ${o.diameter}`}</option>)}
+          {SIZE_OPTIONS.map((o) => <option key={o.value} value={String(o.value)}>{`UK ${o.label}  ·  ${o.also}  ·  ${o.diameter}`}</option>)}
         </select>
       </div>
-      <p className="note">{uk == null ? 'UK sizes, with the inside diameter. Measure a ring that fits across the inside. You can also choose in the bag.'
-        : 'UK size · inside diameter. You can still change it in the bag.'}</p>
+      <p className="note">{uk == null ? 'UK, EU and US sizes, with the inside diameter. Measure a ring that fits across the inside. You can also choose in the bag.'
+        : 'UK · EU · US size · inside diameter.'}</p>
     </>
   );
 }

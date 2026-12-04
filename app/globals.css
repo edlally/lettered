@@ -3,7 +3,7 @@
    over it as frosted glass. Light glass on light surfaces, dark glass on Onyx (data-tone).
    ────────────────────────────────────────────────────────────────────────────────────────────── */
 :root {
-  --stage-bg: #cccbca;
+  --stage-bg: #f0f0ef; /* the bright studio floor (owner, 2026-12-04) */
   --ink: #1b1a18;
   --ink-2: #5b5750;
   --ink-3: #8a857d;
@@ -291,7 +291,8 @@ h1, h2, h3, p { margin: 0; }
 
 /* ─── quiet status, hint, toast ─── */
 .status {
-  position: fixed; z-index: 10; left: var(--edge); bottom: 22px; pointer-events: none;
+  /* top left corner, level with the bag and logo on the right (owner, 2026-12-04) */
+  position: fixed; z-index: 10; left: var(--edge); top: 36px; pointer-events: none;
   font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; font-variant-numeric: tabular-nums; color: var(--ink-2);
   opacity: 0; transition: opacity 0.7s var(--ease);
 }
@@ -364,7 +365,7 @@ h1, h2, h3, p { margin: 0; }
   /* centred by auto margins: the CSS build drops a `translate` that sits beside a `transform` */
   .dock { top: auto; left: 12px; right: 12px; width: max-content; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateY(16px); }
   .dock.is-on { transform: none; }
-  .status { top: 58px; bottom: auto; left: 16px; }
+  .status { top: 58px; left: 16px; } /* under the lens switch */
   .hint { right: 0; }
   .toast, .loader { left: 50%; }
   .loader { top: calc(56px + (50dvh - 56px) / 2); }

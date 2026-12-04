@@ -1,7 +1,7 @@
 /** The studio every ring is shown in (shared by all ring engines).
     bg is the rendered environment's average colour, used behind the canvas so the page and the render blend. */
 export const SURFACES = [
-  { id: 'studio', label: 'Studio', swatch: '#d4d3d0', bg: '#cccbca', tone: 'light' },
+  { id: 'studio', label: 'Studio', swatch: '#ecebe9', bg: '#f0f0ef', tone: 'light' },
   { id: 'onyx', label: 'Onyx', swatch: '#151515', bg: '#3d3c3f', tone: 'dark' },
   { id: 'blush', label: 'Blush', swatch: '#c9a49c', bg: '#d0c9c7', tone: 'light' },
 ] as const;
