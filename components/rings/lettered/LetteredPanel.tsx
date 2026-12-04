@@ -23,7 +23,6 @@ type LetteredParams = {
 };
 
 const mm = (x: number) => `${x.toFixed(1)} mm`;
-const BAND_FIT_HINT = 'The band runs on until it meets the end letters fully, closing the gap';
 
 /** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
 const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
@@ -166,7 +165,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
   const barsNote = !s || s.mode === 'plain' || s.joints === 0 ? 'No letter joints to reinforce.'
     : r?.barsChecking && s.weak ? 'Checking which joints need support…'
     : !v.bars ? (need ? `${need} joint${need > 1 ? 's' : ''} would need a bar.` : 'Every joint is already solid.')
-    : s.bars ? `${s.bars} thin joint${s.bars > 1 ? 's are' : ' is'} reinforced with a bar inside the ring.`
+    : s.bars ? null   // bars in place: no note (the owner had "N thin joints are reinforced…" removed)
     : need ? null   // bars removed or replaced by the customer's: the Restore button says enough
     : s.weak ? 'Thin joints checked: none needs a bar.' : 'Every joint is already solid.';
 
@@ -214,13 +213,13 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
           <p className="fine left">Indicative only.</p>
         </Section>)}
 
-        {tab === 'strength' && (<Section id="supports" title="Supports" index={i++}>
+        {tab === 'strength' && (<Section id="supports" index={i++}>
           {barsNote && <p className="note first" role="status">{barsNote}</p>}
           {(removed > 0 || !v.bars) && (
             <button type="button" className="btn sm block" onClick={restoreBars}>{v.bars ? `Restore removed bar${removed > 1 ? 's' : ''} (${removed})` : 'Reinforce thin joints'}</button>
           )}
           <div className="conn-block">
-            <div className="row-label"><span>Connectors</span>{!v.conns.length && <small>Bars you place yourself</small>}</div>
+            <div className="row-label"><span className="ink">Letter connectors</span>{!v.conns.length && <small>Bars you place yourself</small>}</div>
             <ConnectorTool v={v} ring={r} tool={p.tool} setTool={p.setTool} />
           </div>
         </Section>)}
@@ -230,7 +229,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
           <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
           <Slider label="Band width" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={mm(bandMM(v, r))}
             disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
-          {shankApplies && <Toggle label="Slot the band into the letters" hint={BAND_FIT_HINT} checked={!!v.bandFit} onChange={(bandFit) => p.update({ bandFit })} />}
+          {shankApplies && <Toggle label="Fit band to letters" checked={!!v.bandFit} onChange={(bandFit) => p.update({ bandFit })} />}
         </Section>)}
 
         {tab === 'studio' && (<Section id="studio" title="Studio" index={i++}>
@@ -252,7 +251,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
 
       <div className="panel-foot">
         {r && !r.ok && (
-          <p className="warn">Some letters don’t touch, so this ring would come apart. Try <b>Touch</b> between words, a wider band, or a connector (Strength › Supports).</p>
+          <p className="warn">Some letters don’t touch, so this ring would come apart. Try <b>Touch</b> between words, a wider band, or a connector (Strength tab).</p>
         )}
         <div className="buy">
           <div className={`price${p.pricePending ? ' is-pending' : ''}`} aria-live="polite">
@@ -297,7 +296,7 @@ export function LetteredPartCard(p: PartCardProps) {
             {v.conns.length < MAX_CONNECTORS && <button type="button" className="btn sm" onClick={() => remove(true)}>Place my own</button>}
           </div>
         ) : (
-          <p className="card-hint">Up to {MAX_REMOVED_BARS} bars can be removed. Restore them in Strength › Supports to remove others.</p>
+          <p className="card-hint">Up to {MAX_REMOVED_BARS} bars can be removed. Restore them in the Strength tab to remove others.</p>
         )}
       </PartCardFrame>
     );
@@ -343,7 +342,7 @@ export function LetteredPartCard(p: PartCardProps) {
       <Slider label="Band width" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={mm(bandMM(v, p.ring))}
         disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
       <Slider label="Depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
-      {shankApplies && <div className="gap-top"><Toggle label="Slot into the letters" hint={BAND_FIT_HINT} checked={!!v.bandFit} onChange={(bandFit) => p.update({ bandFit })} /></div>}
+      {shankApplies && <div className="gap-top"><Toggle label="Fit band to letters" checked={!!v.bandFit} onChange={(bandFit) => p.update({ bandFit })} /></div>}
       <p className="card-hint">Or drag the arrows on the ring.</p>
     </PartCardFrame>
   );

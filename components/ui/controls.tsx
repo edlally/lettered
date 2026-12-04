@@ -18,13 +18,15 @@ function useArrowKeys<T extends string>(options: readonly Option<T>[], value: T,
   };
 }
 
-export function Section({ id, title, aside, index = 0, children }: { id?: string; title: string; aside?: ReactNode; index?: number; children: ReactNode }) {
+export function Section({ id, title, aside, index = 0, children }: { id?: string; title?: string; aside?: ReactNode; index?: number; children: ReactNode }) {
   return (
     <section className="sec" data-sec={id} style={{ '--i': index } as CSSProperties}>
-      <header className="sec-head">
-        <h3>{title}</h3>
-        {aside != null && <span className="sec-aside">{aside}</span>}
-      </header>
+      {(title || aside != null) && (
+        <header className="sec-head">
+          {title && <h3>{title}</h3>}
+          {aside != null && <span className="sec-aside">{aside}</span>}
+        </header>
+      )}
       {children}
     </section>
   );

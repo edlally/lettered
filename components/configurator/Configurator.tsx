@@ -355,10 +355,10 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         setParams((p) => ({ ...p, conns }));
         apiRef.current?.set({ conns });
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && selection?.part === 'bar' && selection.barKey) {
-        // an automatic bar: remember it as removed (Strength › Supports can restore it)
+        // an automatic bar: remember it as removed (the Strength tab can restore it)
         e.preventDefault();
         const noBars = removeBar((paramsRef.current.noBars as string[] | undefined) ?? [], selection.barKey, ring?.bars);
-        if (!noBars) { say(`Up to ${MAX_REMOVED_BARS} bars can be removed. Restore them in Strength › Supports to remove others.`); return; }
+        if (!noBars) { say(`Up to ${MAX_REMOVED_BARS} bars can be removed. Restore them in the Strength tab to remove others.`); return; }
         closeSelection();
         setParams((p) => ({ ...p, noBars }));
         apiRef.current?.set({ noBars });
