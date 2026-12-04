@@ -9,11 +9,15 @@ import { MAX_REMOVED_BARS, removeBar } from '@/lib/rings/lettered';
 import { designOf, RINGS, type RingId } from '@/lib/rings/registry';
 import type { AnyRing } from '@/lib/rings/types';
 import { decodeDesign, encodeDesign } from '@/lib/share';
+import { registerStlExporter } from '@/lib/stlExport';
 import { ENGINE_VERSIONS } from '@/generated/engines';
 import { asset, DEPLOY_TARGET } from '@/lib/site';
 import { formatPrice } from '@/lib/money';
 import { LENSES, SURFACES } from '@/lib/studio';
 import { PANELS, PART_SECTION } from './panels';
+
+/** STL mesh tolerance in mm for the files Checkout downloads (0.08: what the old Standard button used). */
+const STL_TOLERANCE = 0.08;
 
 /** Panel geometry. Must match --panel-w and the mobile sheet height in app/globals.css. */
 const PANEL_W = 352;
@@ -130,6 +134,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   useEffect(() => {
     paramsRef.current = params;
   }, [params]);
+  const stlProgress = useRef<((p: number) => void) | null>(null);
 
   const say = useCallback((msg: string) => setToast(msg), []);
   useEffect(() => {
@@ -192,7 +197,12 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         else if (count >= max) status(null);
         break;
       }
-      case 'stl': setStl(data as StlEvent); break;
+      case 'stl': {
+        const e = data as StlEvent;
+        setStl(e);
+        if (e.phase === 'progress') stlProgress.current?.(e.progress);
+        break;
+      }
       case 'params': setParams((p) => ({ ...p, ...(data as Record<string, unknown>) })); break;
       case 'select': {
         const s = data as { part: RingPart | null; index?: number; bbox?: BBox | null; caret?: number | null; a?: string; b?: string; key?: string };
@@ -391,6 +401,27 @@ export function Configurator({ ringId }: { ringId: RingId }) {
     const sz = def.size;
     apiRef.current?.set(sz && sz.key in patch && patch[sz.key] == null ? { ...patch, [sz.key]: sz.preview } : patch);
   }, [apiRef, closeSelection, def]);
+
+  /* prebuild checkout (owner, 2026-12-04): the bag asks for each ring's STL. A bag design that differs from the one on
+     screen is set on the engine for the export (its rebuild finishes first) and the screen's design is put back after. */
+  useEffect(() => registerStlExporter(async (ringId, bagDesign, onProgress) => {
+    const api = apiRef.current;
+    if (!api || ringId !== def.id) return { ok: false, message: 'Open this ring in the studio to download its file.' };
+    const now = paramsRef.current, sz = def.size;
+    const same = def.designKeys.every((k) => JSON.stringify(now[k] ?? null) === JSON.stringify(bagDesign[k] ?? null));
+    stlProgress.current = onProgress ?? null;
+    try {
+      if (!same) api.set(bagDesign);
+      const stats = await api.exportSTL(STL_TOLERANCE);
+      return stats ? { ok: true, file: stats.file, grams: stats.grams } : { ok: false, message: 'The 3D file could not be built. Please try again.' };
+    } finally {
+      stlProgress.current = null;
+      if (!same) {
+        const back = Object.fromEntries(def.designKeys.map((k) => [k, now[k]]));
+        api.set(sz && back[sz.key] == null ? { ...back, [sz.key]: sz.preview } : back);
+      }
+    }
+  }), [apiRef, def]);
 
   /* part card: shown on desktop once the full panel is up; it fades out instead of vanishing */
   const cardWanted = full && !!selection && !isPhone();

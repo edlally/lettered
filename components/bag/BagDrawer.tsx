@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatPrice } from '@/lib/money';
 import { getRing } from '@/lib/rings/registry';
-import { DEPLOY_TARGET } from '@/lib/site';
+import { CHECKOUT_MODE, DEPLOY_TARGET } from '@/lib/site';
+import { getStlExporter } from '@/lib/stlExport';
 import { CloseIcon } from '@/components/site/Icons';
 import { useBag } from './BagProvider';
 
@@ -11,6 +12,7 @@ export function BagDrawer() {
   const bag = useBag();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [making, setMaking] = useState<{ n: number; of: number; p: number } | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const total = bag.items.reduce((s, x) => s + x.price, 0);
   const sizeOf = (item: (typeof bag.items)[number]) => {
@@ -36,6 +38,10 @@ export function BagDrawer() {
       setNote(unsized === 1 && bag.items.length === 1 ? 'Choose your ring size first.' : 'Choose a size for each ring first.');
       return;
     }
+    if (CHECKOUT_MODE === 'stl') {
+      await downloadFiles();
+      return;
+    }
     if (DEPLOY_TARGET === 'static') {
       setNote('Checkout is switched off in this preview. It runs on the live site once payments are connected.');
       return;
@@ -59,6 +65,34 @@ export function BagDrawer() {
     }
     setBusy(false);
   }
+
+  /* prebuild: no payment yet; Checkout downloads each ring as an STL at its chosen size (lib/stlExport.ts) */
+  async function downloadFiles() {
+    const make = getStlExporter();
+    if (!make) {
+      setNote('Open the ring studio to download the 3D files.');
+      return;
+    }
+    setBusy(true);
+    setNote(null);
+    const files: string[] = [];
+    const items = bag.items;
+    for (let n = 0; n < items.length; n++) {
+      setMaking({ n, of: items.length, p: 0 });
+      const r = await make(items[n].ringId, items[n].design, (p) => setMaking({ n, of: items.length, p }));
+      if (!r.ok) {
+        setNote(r.message);
+        break;
+      }
+      files.push(r.file);
+    }
+    setMaking(null);
+    setBusy(false);
+    if (files.length) setNote(files.length === 1 ? `Downloaded ${files[0]}` : `Downloaded ${files.length} STL files`);
+  }
+  const busyLabel = making
+    ? `Building ${making.of > 1 ? `ring ${making.n + 1} of ${making.of}` : 'the 3D file'}… ${Math.round(making.p * 100)}%`
+    : 'Opening checkout…';
 
   return (
     <>
@@ -102,7 +136,7 @@ export function BagDrawer() {
         {bag.items.length > 0 && (
           <div className="bag-foot">
             <div className="bag-total"><span>Subtotal</span><b>{formatPrice(total)}</b></div>
-            <button type="button" className="btn primary block" onClick={checkout} disabled={busy}>{busy ? 'Opening checkout…' : 'Checkout'}</button>
+            <button type="button" className="btn primary block" onClick={checkout} disabled={busy}>{busy ? busyLabel : 'Checkout'}</button>
             {note ? <p className="bag-note" role="status">{note}</p> : <p className="fine">{unsized ? 'UK sizes, with the inside diameter. Not sure of yours? Measure a ring that fits across the inside.' : 'Each ring is cast and hand-finished to order.'}</p>}
           </div>
         )}

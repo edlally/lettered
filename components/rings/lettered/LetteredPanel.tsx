@@ -33,18 +33,13 @@ const TABS: { id: TabId; label: string }[] = [
 ];
 const SEC_TAB: Record<string, TabId> = {
   word: 'design', size: 'design', metal: 'design', stress: 'strength', supports: 'strength', proportions: 'strength',
-  studio: 'studio', share: 'studio',
+  studio: 'studio',
 };
-const STL_QUALITY = [
-  { id: '0.12', label: 'Draft' },
-  { id: '0.08', label: 'Standard' },
-  { id: '0.055', label: 'Fine' },
-] as const;
 
-/** Why a connector can't be added right now (or null if it can). A gap takes one only while it is open: the two pieces
-    don't join by their own shape and no bar closes it. */
+/** Why a connector can't be added right now (or null if it can; an empty string blocks without a message). A gap takes
+    one only while it is open: the two pieces don't join by their own shape and no bar closes it. */
 function connBlock(v: LetteredParams, r: RingInfo | null): string | null {
-  if (v.conns.length >= MAX_CONNECTORS) return `Up to ${MAX_CONNECTORS} connectors.`;
+  if (v.conns.length >= MAX_CONNECTORS) return '';   // at the limit: the button just greys out (the owner had the message removed)
   if (r && !r.connSpots) {
     return r.bars?.some((b) => b.on) ? 'Every open gap already has a bar. Click a bar on the ring to remove it, then place your own.'
       : 'Every gap is already joined and no letter has an open space for a bar.';
@@ -114,7 +109,7 @@ function ConnectorTool({ v, ring, tool, setTool }: { v: LetteredParams; ring: Ri
   }
   return (
     <>
-      <button type="button" className="btn sm block" disabled={!!block} onClick={() => setTool('connector')}>Add connector</button>
+      <button type="button" className="btn sm block" disabled={block != null} onClick={() => setTool('connector')}>Add connector</button>
       {block && <p className="card-hint">{block}</p>}
     </>
   );
@@ -134,7 +129,6 @@ export function LetteredPanel(p: PanelProps) {
 
 function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals: ReactNode; metalLabel: string }) {
   const { v } = p;
-  const [stlQ, setStlQ] = useState<(typeof STL_QUALITY)[number]['id']>('0.08');
   const r = p.ring;
   const s = p.structure;
   const shankApplies = !v.repeat && r?.mode === 'shank';
@@ -174,18 +168,9 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
     : r?.barsChecking && s.weak ? 'Checking which joints need support…'
     : !v.bars ? (need ? `${need} joint${need > 1 ? 's' : ''} would need a bar.` : 'Every joint is already solid.')
     : s.bars ? `${s.bars} thin joint${s.bars > 1 ? 's are' : ' is'} reinforced with a bar inside the ring.`
-    : need ? `${need} joint${need > 1 ? 's' : ''} need${need > 1 ? '' : 's'} support: bars removed or replaced by yours.`
+    : need ? null   // bars removed or replaced by the customer's: the Restore button says enough
     : s.weak ? 'Thin joints checked: none needs a bar.' : 'Every joint is already solid.';
 
-  let stlText: ReactNode = 'Watertight, 1:1, millimetres.';
-  if (p.stl?.phase === 'progress') stlText = `Building the solid… ${Math.round(p.stl.progress * 100)}%`;
-  else if (p.stl?.phase === 'error') stlText = `Export failed: ${p.stl.message}`;
-  else if (p.stl?.phase === 'done') {
-    const d = p.stl.delivery;
-    stlText = d.how === 'declined' ? 'Save cancelled.' : d.how === 'blocked' ? 'This viewer would not save the file.'
-      : `${d.how === 'saved' ? 'Saved' : 'Downloaded'} ${d.name ?? p.stl.stats.file}${d.how === 'saved' ? ' (unzip for the .stl)' : ''} · ${p.stl.stats.grams.toFixed(1)} g`;
-  }
-  const stlBusy = p.stl?.phase === 'progress';
   const removed = (r?.bars ?? []).filter((b) => b.removed && !b.conn).length;
   const restoreBars = () => update({ noBars: [], bars: true });
 
@@ -227,16 +212,16 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
           <Toggle label="Show stress on the ring" hint="Warm colours bend first" checked={v.heat} onChange={setHeat} />
           {v.heat && (<div className="legend" aria-hidden><i /><div><span>Low</span><span>Yield</span></div></div>)}
           <Slider label="Force" min={5} max={80} step={5} value={v.load} onChange={(load) => p.update({ load })} display={`${v.load} N`} />
-          <p className="fine left">Indicative only, not an engineering guarantee.</p>
+          <p className="fine left">Indicative only.</p>
         </Section>)}
 
         {tab === 'strength' && (<Section id="supports" title="Supports" index={i++}>
-          <p className="note first" role="status">{barsNote}</p>
+          {barsNote && <p className="note first" role="status">{barsNote}</p>}
           {(removed > 0 || !v.bars) && (
             <button type="button" className="btn sm block" onClick={restoreBars}>{v.bars ? `Restore removed bar${removed > 1 ? 's' : ''} (${removed})` : 'Reinforce thin joints'}</button>
           )}
           <div className="conn-block">
-            <div className="row-label"><span>Connectors</span><small>{v.conns.length ? `${v.conns.length} added · click one on the ring to move or remove it` : 'Bars you place yourself'}</small></div>
+            <div className="row-label"><span>Connectors</span>{!v.conns.length && <small>Bars you place yourself</small>}</div>
             <ConnectorTool v={v} ring={r} tool={p.tool} setTool={p.setTool} />
           </div>
         </Section>)}
@@ -264,18 +249,6 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
           <Slider label="Light" min={0.4} max={2.2} step={0.05} value={v.exposure} onChange={(exposure) => p.update({ exposure })} display={`${v.exposure.toFixed(2)}×`} />
         </Section>)}
 
-        {tab === 'studio' && (<Section id="share" title="Share & 3D file" index={i++}>
-          <div className="btn-row">
-            <button type="button" className="btn sm" onClick={p.actions.saveImage}>Save image</button>
-            <button type="button" className="btn sm" onClick={p.actions.copyLink}>Copy link</button>
-          </div>
-          <div className="row-label gap-top">
-            <span>STL</span>
-            <Segmented label="STL quality" options={STL_QUALITY} value={stlQ} onChange={setStlQ} />
-          </div>
-          <button type="button" className="btn sm block" disabled={stlBusy} onClick={() => p.actions.downloadSTL(+stlQ)}>{stlBusy ? 'Building…' : 'Download STL'}</button>
-          <p className="note" role="status">{stlText}</p>
-        </Section>)}
       </div>
 
       <div className="panel-foot">
@@ -332,19 +305,17 @@ export function LetteredPartCard(p: PartCardProps) {
   }
   if (p.part === 'conn') {
     const i = p.index ?? -1, placed = p.ring?.conns?.[i], c = v.conns[i];
-    const pair = p.pair ?? (placed ? { a: placed.a, b: placed.b } : null);
     if (!c) return null;
     const y = placed?.ok ? placed.y : c.y;
     return (
       <PartCardFrame title="Connector" onClose={p.onClose}>
-        <p className="card-hint">{'l' in c ? `Bridges the open space inside ${placed?.a ? pieceName(placed.a) : 'the letter'}.` : pair && pair.a && pair.b ? `Joins ${pieceName(pair.a)} and ${pieceName(pair.b)}.` : 'A bar between two letters.'} Drag the arrows on the ring to move it up or down.</p>
         <div className="row-label gap-top"><span>Height</span><b className="num">{`${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`}</b></div>
         {placed && !placed.ok && <p className="card-hint">{placed.why === 'joined' ? 'The letters already join here, so it isn’t needed with the current word.'
           : placed.why === 'twice' ? 'It overlaps another bar in this gap: move one of them up or down.' : placed.why === 'closed' ? 'That space inside the letter is closed now, so it can’t take a bar.'
           : 'No room for it here with the current letters.'}</p>}
         <div className="btn-row">
           <button type="button" className="btn sm" onClick={() => { p.update({ conns: v.conns.filter((_, j) => j !== i) }); p.onClose(); }}>Remove</button>
-          {!connBlock(v, p.ring) && <button type="button" className="btn sm" onClick={() => p.setTool('connector')}>Add another</button>}
+          {connBlock(v, p.ring) == null && <button type="button" className="btn sm" onClick={() => p.setTool('connector')}>Add another</button>}
         </div>
       </PartCardFrame>
     );

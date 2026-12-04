@@ -645,7 +645,9 @@ async function rebuild(){
 const barsEvt=bars=>(bars||[]).map(b=>({k:b.k,key:b.key,a:b.a,b:b.b,on:b.on,removed:b.removed,conn:b.conn,why:b.why||null,strain:b.strain||0,y:b.y}));
 /* the bars' reasons changed without a rebuild (the stress check agreed with what is drawn): send the ring info again */
 function emitBars(){if(!RING||!RING.evt)return;RING.bars=barList(RING);RING.evt=Object.assign({},RING.evt,{bars:barsEvt(RING.bars)});emit('ring',RING.evt);}
-let rbTimer=0; function scheduleRebuild(d=160){clearTimeout(rbTimer);rbTimer=setTimeout(()=>{if(alive)rebuild();},d);}
+let rbTimer=0,rbArmed=false; function scheduleRebuild(d=160){clearTimeout(rbTimer);rbArmed=true;rbTimer=setTimeout(()=>{rbArmed=false;if(alive)rebuild();},d);}
+/* resolves once no rebuild is waiting or running, so exportSTL() straight after set() exports the design just set */
+const buildSettled=()=>new Promise(res=>{const t0=performance.now();const tick=()=>{if(!rbArmed&&!building&&!pending||performance.now()-t0>20000)res();else setTimeout(tick,40);};tick();});
 
 /* ------------------------------------------------------------------ render */
 function setU(u,name,v){const l=u[name];if(l==null)return;

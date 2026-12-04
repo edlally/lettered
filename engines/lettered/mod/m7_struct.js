@@ -881,7 +881,7 @@ async function exportSTL(hT){
   const prog=p=>{emit('stl',{phase:'progress',progress:p});};
   let stats=null;
   try{
-    prog(0);await yieldMicro();await needWait();   /* the automatic bars of the shape on screen are settled */
+    prog(0);await yieldMicro();await buildSettled();await needWait();   /* a design just set is built, and its automatic bars are settled */
     const R=RING,mt=METALS[st.metal];
     const nm=(st.text.trim().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'')||'RING')+'_UK-'+ukLabel(st.uk).replace('½','-half');
     const job=meshJob(R,hT||0.08,nm,prog);

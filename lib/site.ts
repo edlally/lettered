@@ -8,6 +8,10 @@ export const SITE = {
   shipsTo: ['GB'] as const,
 };
 
+/** What Checkout in the bag does. 'stl' (this prebuild, owner 2026-12-04): builds and downloads each ring's watertight
+    STL at its chosen size, no payment. 'stripe': the real checkout (needs STRIPE_SECRET_KEY and a server build). */
+export const CHECKOUT_MODE: 'stl' | 'stripe' = 'stl';
+
 /** 'static' for the static preview build (no server: checkout is switched off). */
 export const DEPLOY_TARGET = process.env.NEXT_PUBLIC_DEPLOY_TARGET === 'static' ? 'static' : 'server';
 
