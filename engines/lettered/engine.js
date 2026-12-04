@@ -25,7 +25,7 @@ async function loadFonts(){
   }));
 }
 /* ---------------------------------------------------------------- state */
-const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,
+const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,bandFit:false,
   metal:'yellow',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
   conns:[],noBars:[]};
 /* UK (BS 6820) ring sizes: A = 0, B = 1, ... in half-size steps; inside circumference 37.5 mm + 1.25 mm a size */
@@ -42,9 +42,9 @@ const METALS={
 };
 const FINISH={polished:{n:'Polished',r:0.05},satin:{n:'Satin',r:0.26},matte:{n:'Matte',r:0.48}};
 const SURF={
-  studio:{alb:[0.42,0.41,0.40],rough:0.34,hi:[0.50,0.50,0.51],lo:[0.36,0.36,0.37],amb:[0.07,0.07,0.075],envI:0.85},
-  onyx:{alb:[0.018,0.018,0.02],rough:0.045,hi:[0.05,0.05,0.056],lo:[0.012,0.012,0.014],amb:[0.045,0.045,0.05],envI:1.0},
-  blush:{alb:[0.52,0.34,0.31],rough:0.5,hi:[0.50,0.34,0.32],lo:[0.34,0.22,0.21],amb:[0.34,0.27,0.27],envI:1.0}
+  studio:{alb:[0.42,0.41,0.40],rough:0.82,hi:[0.50,0.50,0.51],lo:[0.36,0.36,0.37],amb:[0.07,0.07,0.075],envI:0.85},
+  onyx:{alb:[0.018,0.018,0.02],rough:0.3,hi:[0.05,0.05,0.056],lo:[0.012,0.012,0.014],amb:[0.045,0.045,0.05],envI:1.0},
+  blush:{alb:[0.52,0.34,0.31],rough:0.82,hi:[0.50,0.34,0.32],lo:[0.34,0.22,0.21],amb:[0.34,0.27,0.27],envI:1.0}
 };
 
 /* ------------------------------------------------------------------ mount: everything below is per mounted canvas */
@@ -159,8 +159,10 @@ function rasterize(g,plan){
     for(let r=r0;r<r0+hS;r++){ const fr=Math.round(r-off);
       if(fr>=0&&fr<last.h&&last.right[fr]>=0) Rv.push(xs[m-1]+last.right[fr]);
       if(fr>=0&&fr<first.h&&first.left[fr]>=0) Lv.push(xs[0]+W+first.left[fr]); }
-    const S0=Rv.length?-kth(Rv.map(v=>-v),N-1)-ov:xs[m-1]+last.maxR-ov;
-    const E=Lv.length?kth(Lv,N-1)+ov:xs[0]+W+first.minL+ov;
+    /* the band's ends: normally flat, a little into the N outermost rows of the end letters; with bandFit they run on
+       into each end letter until they meet it on every row of the band (no gap left between band and letter) */
+    const S0=Rv.length?(st.bandFit?Math.min(...Rv):-kth(Rv.map(v=>-v),N-1))-ov:xs[m-1]+last.maxR-ov;
+    const E=Lv.length?(st.bandFit?Math.max(...Lv):kth(Lv,N-1))+ov:xs[0]+W+first.minL+ov;
     cx[3].fillStyle='#fff';
     for(const o of [-W,0,W]) cx[3].fillRect(shift+S0+o,r0,Math.max(1,E-S0),hS);
     info.shankMM=(E-S0)/g.ppm;
@@ -176,11 +178,14 @@ function rasterize(g,plan){
     }
   }
   info.joints=analyseJoints(g,plan,inst,W,band);info.inst=inst;
-  /* bars (mask channel 2): the customer's connectors first, then the automatic bars at the gaps still open */
-  /* then the connectors inside letters, each only into open space (m7) */
+  /* bars (mask channel 2): the customer's connectors first, then the automatic bars at the gaps still open where the
+     stress check says a bar is needed (needDecide, m7: from its cache, or queued for after this rebuild), then the
+     connectors inside letters, each only into open space (m7) */
   let R0=null;
   {R0={W,H,ppm:g.ppm,plan,joints:info.joints,inst,barD:barDims(g.ppm,cap/g.ppm)};
-    info.conns=placeConns(R0,cx[2]);info.autoBars=placeAutoBars(R0,cx[2]);
+    info.conns=placeConns(R0,cx[2]);
+    info.needJob=plan.mode==='plain'?null:needDecide(R0,cx);
+    info.autoBars=placeAutoBars(R0,cx[2]);
     if(plan.mode!=='plain'&&info.conns.some(c=>c.l!=null)){info.occIn=occFromCanvases(cx,W,H);placeInConns(R0,cx[2],info.conns,info.occIn.slice());}
     info.bars=barList(R0);info.barD=R0.barD;}
   if(st.bevel&&plan.mode!=='plain'){const c1=cx[1];c1.strokeStyle='#fff';c1.lineWidth=2;c1.lineCap='round';c1.lineJoin='round';
@@ -378,6 +383,9 @@ void floorMat(vec2 x,inout vec3 N,inout float rough,inout vec3 alb){
   float patchy=smoothstep(0.38,0.78,fbm3(x*(1.0/38.0)));        /* ~4 cm patches */
   rough*=0.84+0.6*patchy;
   alb*=1.0+0.07*(fbm3(x*(1.0/7.0)+31.0)-0.5);                    /* faint mottling, about ±3 % */
+  vec2 c=x-vec2(-6.0,4.0);alb*=0.88+0.18*exp(-dot(c,c)*(1.0/7200.0));   /* soft studio light pool under the ring */
+  vec2 d=vec2(0.62,-0.78);float u=dot(x,d),w=0.5+0.5*sin((dot(x,vec2(0.78,0.62))+6.0*fbm3(x*0.02))*0.2618);
+  alb*=1.0+0.06*smoothstep(0.35,0.75,w)*smoothstep(15.0,60.0,u)*(1.0-smoothstep(110.0,220.0,u));   /* faint gobo light slats */
   vec2 g=x*(1.0/0.42);const float e=0.25;                        /* micro-grain, ~0.4 mm */
   float n0=vnoise(g),nx=vnoise(g+vec2(e,0.0)),nz=vnoise(g+vec2(0.0,e));
   float k=0.012*(0.6+0.8*patchy);
@@ -420,7 +428,7 @@ vec3 trace(vec3 ro,vec3 rd){
     vec3 Vt=vec3(dot(V,tt),dot(V,bt),dot(V,N));
     if(floorHit||uHeat>0.5){
       float frg=floorHit?fRough:0.3; vec3 fal=floorHit?fAlb:heatAlb*0.92;
-      float F=0.04+0.96*pow(1.0-max(Vt.z,0.0),5.0);
+      float F=floorHit?0.03+0.5*pow(1.0-max(Vt.z,0.0),5.0):0.04+0.96*pow(1.0-max(Vt.z,0.0),5.0);   /* matte floor: faint sheen only */
       if(rnd()<F){
         float al=max(frg*frg,0.003);
         vec3 Ht=sampleVNDF(Vt,al,vec2(rnd(),rnd())); vec3 Lt=reflect(-Vt,Ht);
@@ -590,17 +598,25 @@ async function rebuild(){
       cy:standing?g.rout:Math.max(0.5,botMM),boundH:g.Hs/2+0.4,boundR:g.rout+0.4};
     cam.ty=ringInfo.cy;
     const letters=plan.mode==='plain'?100:Math.round(plan.cap/(st.width*g.ppm)*100);
-    emit('ring',{ok:cc.comps===1,pieces:cc.comps,mode:plan.mode,diameter:g.D,letterHeight:plan.cap/g.ppm,letterScale:letters,
+    RING.evt={ok:cc.comps===1,pieces:cc.comps,mode:plan.mode,diameter:g.D,letterHeight:plan.cap/g.ppm,letterScale:letters,
       repeats:plan.n||1,widthScale:plan.mode==='cyc'?plan.s:1,shank:plan.mode==='shank'?info.shankMM:null,
       bandWidth:plan.mode==='shank'?Math.max(6,Math.round(st.shank/100*plan.cap))/g.ppm:null,
       conns:(info.conns||[]).map(c=>c.l!=null?{l:c.l,x:c.x,y:c.y,ok:c.ok,a:c.a,b:null,why:c.why}:{k:c.k,y:c.y,ok:c.ok,a:c.a,b:c.b,why:c.why}),connSpots:info.connSpots||0,
-      bars:(info.bars||[]).map(b=>({k:b.k,key:b.key,a:b.a,b:b.b,on:b.on,removed:b.removed,conn:b.conn}))});
+      bars:barsEvt(info.bars),barsChecking:!!info.needJob};
+    emit('ring',RING.evt);
     resetAccum();
+    /* the stress check for the automatic bars of a shape not seen yet (m7): queued now, answered from workers */
+    RING.needKey=info.needJob?info.needJob.key:null;
+    if(info.needJob){const job=info.needJob;setTimeout(()=>{if(RING&&RING.needKey===job.key)needRun(job);},0);}
+    else needCancel();
     if(typeof structureChanged==='function')structureChanged(plan,cc);
   }catch(e){console.error(e);fatal('Could not build the ring: '+e.message,true);}
   emit('busy',false); building=false;
   if(pending){pending=false;rebuild();}
 }
+const barsEvt=bars=>(bars||[]).map(b=>({k:b.k,key:b.key,a:b.a,b:b.b,on:b.on,removed:b.removed,conn:b.conn,why:b.why||null,strain:b.strain||0,y:b.y}));
+/* the bars' reasons changed without a rebuild (the stress check agreed with what is drawn): send the ring info again */
+function emitBars(){if(!RING||!RING.evt)return;RING.bars=barList(RING);RING.evt=Object.assign({},RING.evt,{bars:barsEvt(RING.bars)});emit('ring',RING.evt);}
 let rbTimer=0; function scheduleRebuild(d=160){clearTimeout(rbTimer);rbTimer=setTimeout(()=>{if(alive)rebuild();},d);}
 
 /* ------------------------------------------------------------------ render */
@@ -687,7 +703,7 @@ const ro=new ResizeObserver(()=>{rw=0;sizeTargets();if(!userZoomed&&RING)cam.dgo
 /* ---------------------------------------------------------------------- API */
 const NUM={uk:[0,30,0.5],width:[4,12,0.5],thick:[1.4,3.2,0.1],shank:[15,100,5],load:[5,80,5],exposure:[0.4,2.2,0.05],dof:[0,1.5,0.05],fov:[120,180,5]};
 const ENUM={font:Object.keys(FONTS),gap:['low','mid','close'],metal:Object.keys(METALS),finish:Object.keys(FINISH),surface:Object.keys(SURF),pose:['lying','standing'],lens:['standard','fisheye']};
-const BOOL=['repeat','bars','bevel','heat'];
+const BOOL=['repeat','bars','bevel','heat','bandFit'];
 const cleanText=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9 &+\-#\/@$]/g,'').slice(0,24);
 /* connectors: at most 8, each {k: gap index, y: mm from the mid-plane} or, inside a letter, {l: piece index, x: 0..1 across it, y} */
 const cleanConns=v=>Array.isArray(v)?v.slice(0,8).filter(c=>c&&Number.isFinite(+c.y)&&(c.l!=null?Number.isInteger(+c.l)&&+c.l>=0&&+c.l<64&&Number.isFinite(+c.x):Number.isInteger(+c.k)&&+c.k>=0&&+c.k<64))
@@ -712,7 +728,7 @@ function applyPatch(patch){
     st[k]=nv;
     if(k==='text')r.geo=r.geo<0?220:Math.min(r.geo,220);
     else if(k==='uk'||k==='width'||k==='thick'||k==='shank')r.geo=r.geo<0?120:Math.min(r.geo,120);
-    else if(k==='repeat'||k==='font'||k==='gap'||k==='bars'||k==='bevel'||k==='conns'||k==='noBars')r.geo=r.geo<0?10:Math.min(r.geo,10);
+    else if(k==='repeat'||k==='font'||k==='gap'||k==='bars'||k==='bevel'||k==='bandFit'||k==='conns'||k==='noBars')r.geo=r.geo<0?10:Math.min(r.geo,10);
     else if(k==='pose')r.pose=true;
     else if(k==='metal'||k==='load'){r.stress=true;r.accum=true;}
     else if(k==='lens'||k==='fov')r.lens=true;
@@ -771,12 +787,13 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
 /* --------------------------------------------------------------------- boot */
 applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
 if(host.overlay&&host.overlay.getContext){ui.overlay=host.overlay;ui.ctx=host.overlay.getContext('2d');}
-window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
+window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},get need(){return NEED},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
 mounted=true;
 (async()=>{
   await fontsReady(); if(!alive)return;
   sizeTargets();
   await rebuild(); if(!alive)return;
+  await needWait(); if(!alive)return;          /* the first ring shows with its automatic bars settled (no pop-in) */
   defaultView(); emit('ready',{id:ENGINE.id,version:ENGINE.version,state:Object.assign({},st)}); requestAnimationFrame(frame);
 })();
 return api;

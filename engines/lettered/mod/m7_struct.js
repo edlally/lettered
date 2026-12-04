@@ -50,7 +50,9 @@ function analyseJoints(g,plan,inst,W,band){
           if(!good||aM<minMeat*ppm||bM<minMeat*ppm)continue;
           const aE=Math.min(aMax,aM*0.85),bE=Math.min(aMax,bM*0.85),L=(xr+bE)-(xl-aE);
           const d=rc==null?0.5:Math.abs(s0+hbPx/2-rc)/capPx;
-          const score=Math.min(d,0.5)*2-0.9*Math.min(2,L/ppm/(0.5*capMM));
+          /* far from the contact (the longest lever against the joint bending open), short (stiff), and sunk into
+             thick strokes on both sides (a bar anchored in a hairline only moves the weak spot) */
+          const score=Math.min(d,0.5)*2-0.9*Math.min(2,L/ppm/(0.5*capMM))+0.5*Math.min(1,Math.min(aM,bM)/(0.8*ppm));
           if(!best||score>best.score)best={score,s0,x0:xl-aE,x1:xr+bE};
         }return best;};
       const best=tryBand(0.35,anchPx)||tryBand(0.15,0.3*ppm);
@@ -60,6 +62,168 @@ function analyseJoints(g,plan,inst,W,band){
   }
   return out;
 }
+
+/* ---------------------------------------------------------------- which thin joints really need a bar (2026-12-03)
+   A thin joint is not by itself a weak point, and a bar does not always make the ring stronger. Squeezed, every
+   cross-section of the ring carries the same load: many joints that only touch over a millimetre are no more strained
+   than the letters' own strokes, and some hot spots sit in a letter or a word space next to a joint, where a bar
+   changes nothing. So the stress check decides, with the heat map's plane-stress model (femSolve) on a ~0.2 mm grid
+   unrolled from the strip, solved in background workers:
+     A  the letters and band alone (no bars of either kind, so moving a connector never asks again);
+     B  the same with an automatic bar at every thin joint that can take one (the strongest the bars can make it).
+   A thin joint keeps its bar when
+     - its pieces barely touch (< NEED_TOUCH mm): too fine to cast reliably, whatever the stress says, or
+     - without the bar it would clearly be the ring's weakest point (its peak in A > NEED_GAIN x the peak of B, the
+       best the ring can do), and the bar really relieves it (its peak in B < NEED_HELP x its peak in A).
+   Bars move load: with the chosen bars in, a joint that was fine can become the weak point (FOREVER: once E-V and V-E
+   are barred, R-band takes the strain). So the ring is solved again with the chosen bars (C), and a joint that now
+   clearly needs one by the same test (its peak in C instead of A) gets it too; at most twice. With a repeated word
+   every repeat of a gap gets the same answer. The answer is scale-free (any metal, any squeeze), so it depends on the shape alone and is cached by it.
+   While a new shape is being checked, joints the last answer knew (same gap, same two pieces) keep its answer, new ones
+   have no bar; when the answer arrives and differs, the ring is rebuilt (rasterize finds it in the cache).
+   If the check can't run, every thin joint keeps its bar. */
+const NEED_GAIN=1.15,NEED_HELP=0.7,NEED_TOUCH=0.5;
+const NEED={cache:new Map(),last:new Map(),job:0,workers:[],pending:null};
+/* element grid straight from the strip masks (full: 1 = letters, 2 = band only): the letters' depth, the band's (thinner
+   by the inner step, as makeSDF draws it), sampled at 4 points per element like elementGrid; rows cropped to the occupied band */
+function needGrid(W,H,ppm,full,r0,r1){
+  const f=0.2*ppm,nx=Math.max(64,Math.round(W/f)),nz=Math.max(6,Math.round((r1-r0)/f)),fx=W/nx,fz=(r1-r0)/nz;
+  const te=new Float32Array(nx*nz),t=st.thick,tb=st.thick-Math.min(0.4,st.thick*0.2);   /* the band is stepped in (makeSDF) */
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){let v=0;
+    for(let q=0;q<4;q++){const x=Math.min(W-1,Math.floor((i+((q&1)?0.75:0.25))*fx)),y=Math.min(H-1,Math.floor(r0+(j+((q&2)?0.75:0.25))*fz)),p=y*W+x;
+      if(full[p]===1){v=t;break;}if(full[p]===2&&v<tb)v=tb;}
+    te[j*nx+i]=v;}
+  return {nx,nz,te,fx,fz,r0,hh:fx/ppm,hz:fz/ppm};
+}
+/* the same grid with bars added (strip-pixel rects, every copy around the seam) */
+function needAddBars(G,rects,W){
+  const te=G.te.slice(),bt=barT();
+  for(const rc of rects)for(const o of [-W,0,W]){const x0=rc.x0+o,x1=rc.x1+o,y0=rc.y0-G.r0,y1=rc.y1-G.r0;if(x1<0||x0>W)continue;
+    const i0=Math.max(0,Math.floor(x0/G.fx-0.75)),i1=Math.min(G.nx-1,Math.ceil(x1/G.fx)),j0=Math.max(0,Math.floor(y0/G.fz-0.75)),j1=Math.min(G.nz-1,Math.ceil(y1/G.fz));
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+      for(let q=0;q<4;q++){const x=(i+((q&1)?0.75:0.25))*G.fx,y=(j+((q&2)?0.75:0.25))*G.fz;
+        if(x>=x0&&x<x1&&y>=y0&&y<y1){const e=j*G.nx+i;if(te[e]<bt)te[e]=bt;break;}}}}
+  return te;
+}
+/* runs in a worker (no outside references): solve, smooth over ~0.4 mm (the heat map's hot-spot averaging), normalise
+   to a full-height band, then each joint's peak (columns within 1.1 mm, all rows) and the ring's peak (99.7th pct) */
+function needPost(M,solve){
+  const t0=performance.now(),r=solve({nx:M.nx,nz:M.nz,te:M.te,maxIter:400,tol:1e-4,cf:3}),nx=M.nx,nz=M.nz,te=M.te,vm=r.vm;
+  if(!(r.Nav>1e-9)||!isFinite(r.Nav))return {ok:false};
+  const rb=Math.max(1,Math.round(0.4/M.hh)),tmp=new Float32Array(nx*nz),sm=new Float32Array(nx*nz);
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const e=j*nx+i;if(te[e]<=0)continue;let a=0,c=0;
+    for(let d=-rb;d<=rb;d++){const e2=j*nx+((i+d+nx)%nx);if(te[e2]>0){a+=vm[e2];c++;}}tmp[e]=a/c;}
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const e=j*nx+i;if(te[e]<=0)continue;let a=0,c=0;
+    for(let d=-rb;d<=rb;d++){const j2=j+d;if(j2<0||j2>=nz)continue;const e2=j2*nx+i;if(te[e2]>0){a+=tmp[e2];c++;}}sm[e]=a/c;}
+  const ref=r.Nav/((M.capMM/M.hz)*M.t),col=new Float32Array(nx),vals=[];
+  for(let i=0;i<nx;i++){let m=0;for(let j=0;j<nz;j++){const v=sm[j*nx+i];if(te[j*nx+i]>0){vals.push(v);if(v>m)m=v;}}col[i]=m/ref;}
+  vals.sort((a,b)=>a-b);const peak=vals.length?vals[Math.min(vals.length-1,Math.floor(vals.length*0.997))]/ref:0;
+  const pk=M.cols.map(ci=>{let m=0;for(let d=-M.wJ;d<=M.wJ;d++){const v=col[((ci+d)%nx+nx)%nx];if(v>m)m=v;}return m;});
+  return {ok:true,peak,pk,ms:performance.now()-t0};
+}
+function needHash(te){let h=2166136261;for(let i=0;i<te.length;i++)h=Math.imul(h^Math.round(te[i]*100),16777619);return (h>>>0).toString(36);}
+/* the answer for one joint, by the result of both solves */
+function needApply(R,ans){
+  const J=R.joints;
+  for(const a of ans){const jt=J[a.ji];if(!jt)continue;jt.need=a.need;jt.needWhy=a.why;jt.strain=a.strain;}
+}
+/* rasterize calls this between the customer's connectors and the automatic bars: sets jt.need for every joint now,
+   from the cache, or for a shape not seen yet from the last answer, and queues the check (returns its key) */
+function needDecide(R,cx){
+  const J=R.joints,cand=[];J.forEach((jt,ji)=>{jt.need=false;jt.strain=0;jt.needWhy=null;if(jt.weak&&jt.bar)cand.push(ji);});
+  if(!cand.length)return null;
+  const W=R.W,H=R.H,ppm=R.ppm,touch=ji=>J[ji].contactMM<NEED_TOUCH;
+  const ans0=cand.filter(touch).map(ji=>({ji,need:true,why:'touch',strain:0}));
+  if(ans0.length===cand.length){needApply(R,ans0);return null;}
+  const d=[0,3].map(c=>cx[c].getImageData(0,0,W,H).data),full=new Uint8Array(W*H);let r0=H,r1=0;
+  for(let i=0,j=3;i<W*H;i++,j+=4)if(d[0][j]>=128||d[1][j]>=128){full[i]=d[0][j]>=128?1:2;const y=(i/W)|0;if(y<r0)r0=y;if(y>=r1)r1=y+1;}
+  for(const ji of cand){const b=J[ji].bar;if(b.y0<r0)r0=Math.floor(b.y0);if(b.y1>r1)r1=Math.ceil(b.y1);}
+  r0=Math.max(0,r0-2);r1=Math.min(H,r1+2);
+  const G=needGrid(W,H,ppm,full,r0,r1),teB=needAddBars(G,cand.map(ji=>J[ji].bar),W);
+  const cols=J.map(jt=>Math.round(((jt.x/W)%1+1)%1*G.nx)),wJ=Math.max(2,Math.round(1.1/G.hh));
+  const key=needHash(G.te)+'|'+needHash(teB)+'|'+G.nx+'x'+G.nz+'|'+st.thick+'|'+barT();
+  const hit=NEED.cache.get(key);
+  if(hit){needApply(R,hit);return null;}
+  /* not checked yet: what the last answers said about the same joints (gap + pieces), else no bar */
+  needApply(R,cand.map(ji=>{const p=NEED.last.get(barKey(R,ji));return touch(ji)?{ji,need:true,why:'touch',strain:0}:p?Object.assign({ji},p):{ji,need:false,why:null,strain:0};}));
+  return {key,cand,cols,wJ,nx:G.nx,nz:G.nz,hh:G.hh,hz:G.hz,teA:G.te,teB,capMM:R.plan.cap/ppm,t:st.thick,W,
+    G:{nx:G.nx,nz:G.nz,fx:G.fx,fz:G.fz,r0:G.r0},rects:cand.map(ji=>J[ji].bar),
+    mode:R.plan.mode,m:R.plan.pieces?R.plan.pieces.length:0,keys:cand.map(ji=>barKey(R,ji)),touch:cand.map(touch)};
+}
+/* every repeat of a gap: the same answer (its most strained repeat decides) */
+function needCyc(job,ans){
+  if(job.mode!=='cyc'||!(job.m>0))return;
+  for(let k=0;k<job.m;k++){const g=ans.filter(a=>a.ji%job.m===k);if(!g.some(a=>a.need))continue;
+    const top=g.reduce((a,b)=>b.need&&(!a.need||b.strain>a.strain)?b:a);for(const a of g){a.need=true;a.why=top.why;a.strain=Math.max(a.strain,top.strain);}}
+}
+/* both solves done: the answer per thin joint (first pass) */
+function needAnswer(job,A,B){
+  if(!A.ok||!B.ok)return job.cand.map((ji,q)=>({ji,need:true,why:job.touch[q]?'touch':'unknown',strain:0}));
+  const ans=job.cand.map((ji,q)=>{const uA=A.pk[ji],uB=B.pk[ji],strain=B.peak>0?+(uA/B.peak).toFixed(2):0;
+    if(job.touch[q])return {ji,need:true,why:'touch',strain};
+    return {ji,need:uA>NEED_GAIN*B.peak&&uB<NEED_HELP*uA,why:'strain',strain};});
+  needCyc(job,ans);
+  return ans;
+}
+/* run the queued check (after the rebuild that queued it): two warm workers in parallel (kept between checks so the
+   solver stays compiled; one still busy with an older check is replaced), the main thread if workers fail */
+let NEED_SRC=null;
+function needWorker(q){
+  let w=NEED.workers[q];
+  if(w&&w.busy){w.terminate();w=null;}                               /* still on an older shape: start afresh */
+  if(!w){
+    if(NEED_SRC===null){try{NEED_SRC=URL.createObjectURL(new Blob(['const solve='+femSolve.toString()+';'+needPost.toString()+
+      ';onmessage=e=>{postMessage({id:e.data.id,r:needPost(e.data,solve)})}'],{type:'text/javascript'}));}catch(e){NEED_SRC='';}}
+    if(!NEED_SRC)return null;
+    try{w=new Worker(NEED_SRC);}catch(e){NEED_SRC='';return null;}
+    NEED.workers[q]=w;
+  }
+  return w;
+}
+function needCancel(){NEED.job++;NEED.pending=null;NEED.workers.forEach((w,q)=>{if(w&&w.busy){w.terminate();NEED.workers[q]=null;}});}
+function needRun(job){
+  const id=++NEED.job,t0=performance.now();NEED.pending={id,key:job.key};
+  const msg=te=>({id,nx:job.nx,nz:job.nz,te,hh:job.hh,hz:job.hz,capMM:job.capMM,t:job.t,cols:job.cols,wJ:job.wJ});
+  const local=te=>new Promise(res=>setTimeout(()=>{let r;try{r=needPost(msg(te),femSolve);}catch(e){r={ok:false};}res(r);},10));
+  const solveOn=(q,te)=>{const w=needWorker(q);if(!w)return local(te);
+    return new Promise(res=>{w.busy=id;
+      w.onmessage=e=>{if(e.data.id!==w.busy)return;w.busy=0;res(e.data.r);};
+      w.onerror=()=>{w.terminate();if(NEED.workers[q]===w)NEED.workers[q]=null;local(te).then(res);};
+      w.postMessage(msg(te));});};
+  (async()=>{
+    const [A,B]=await Promise.all([solveOn(0,job.teA),solveOn(1,job.teB)]);if(id!==NEED.job)return;
+    const ans=needAnswer(job,A,B),solves=[A.ms,B.ms];
+    /* load moves: with the chosen bars in, a joint that was fine can become the weak point. Solve again with them
+       and add any joint that now clearly needs a bar (at most twice; the bars only ever get added). */
+    for(let round=0;round<2&&A.ok&&B.ok;round++){
+      const on=ans.filter(a=>a.need).map(a=>job.rects[job.cand.indexOf(a.ji)]),rest=ans.filter(a=>!a.need);
+      if(!on.length||!rest.length)break;
+      const C=await solveOn(0,needAddBars(Object.assign({te:job.teA},job.G),on,job.W));if(id!==NEED.job)return;
+      solves.push(C.ms);if(!C.ok)break;
+      let added=false;
+      for(const a of rest){const uC=C.pk[a.ji],uB=B.pk[a.ji];
+        if(uC>NEED_GAIN*B.peak&&uB<NEED_HELP*uC){a.need=true;a.why='strain';a.strain=+(uC/B.peak).toFixed(2);added=true;}}
+      if(!added)break;
+      needCyc(job,ans);
+    }
+    for(const a of ans)if(!a.need)a.why=null;
+    NEED.pending=null;NEED.ms=performance.now()-t0;NEED.solveMs=solves;
+    if(NEED.cache.size>=32)NEED.cache.delete(NEED.cache.keys().next().value);NEED.cache.set(job.key,ans);
+    ans.forEach((a,q)=>{NEED.last.set(job.keys[q],{need:a.need,why:a.why,strain:a.strain});});
+    needArrived(job.key,ans);
+  })();
+}
+/* the answer for the ring on screen: rebuild if it changes any bar, else go on to the stress preview */
+function needArrived(key,ans){
+  if(!RING||RING.needKey!==key)return;
+  const changed=ans.some(a=>{const jt=RING.joints[a.ji];return !jt||!!jt.need!==a.need;});
+  RING.needKey=null;
+  if(changed){clearTimeout(rbTimer);rebuild();return;}               /* at once: needWait sees the build start */
+  needApply(RING,ans);                                               /* same bars: only the reasons are new */
+  RING.evt=Object.assign({},RING.evt,{barsChecking:false});emitBars();
+  clearTimeout(FEM_STATE.timer);FEM_STATE.timer=setTimeout(runAnalysis,30);
+}
+const needWait=()=>new Promise(res=>{const t0=performance.now();const tick=()=>{if((!RING||!RING.needKey)&&!building||performance.now()-t0>8000)res();else setTimeout(tick,50);};tick();});
 
 /* ---------------------------------------------------------------- connectors (bars the customer places)
    st.conns = [{k, y}]: k = which gap (0 = between the 1st and 2nd letter; in a word with a back band, gap m-1 is last
@@ -93,7 +257,7 @@ const connRowY=(R,row)=>(R.H/2-row)/R.ppm;                         /* strip row 
 const pieceKey=c=>c==='band'?'~':String(c||' ').slice(0,1);
 const barKey=(R,ji)=>{const jt=R.joints[ji];return jointGap(R,ji)+pieceKey(jt.a)+pieceKey(jt.b);};
 /* is this joint closed without a connector: joined by the shape, or by an automatic bar that is drawn */
-const autoBarWanted=(R,ji,off)=>{const jt=R.joints[ji];return !!(st.bars&&jt.weak&&jt.bar&&!off.has(barKey(R,ji)));};
+const autoBarWanted=(R,ji,off)=>{const jt=R.joints[ji];return !!(st.bars&&jt.weak&&jt.bar&&jt.need&&!off.has(barKey(R,ji)));};
 /* place every connector into the bar mask; returns what was placed, for the ring event, picking and the overlay.
    A connector takes the place of the automatic bar at its gap (bars switched back on, a bar restored, the word edited).
    why (when not placed): 'joined' = the pieces are already joined there, 'twice' = an earlier connector has the gap,
@@ -129,12 +293,14 @@ function placeAutoBars(R,ctx){
     out.push({k:jointGap(R,ji),ji,key:barKey(R,ji),a:jt.a,b:jt.b,rect:jt.bar});});
   return out;
 }
-/* every gap where an automatic bar is possible, once per gap: on (drawn), removed (st.noBars), conn (a connector took
-   its place). The page lists the removed ones with a way to put them back. */
+/* every gap where an automatic bar is wanted (needDecide), once per gap: on (drawn), removed (st.noBars), conn (a
+   connector took its place); why + strain say why it is wanted. The page lists the removed ones with a way to put them
+   back. A thin joint that needs no bar is not listed: it is an open gap that can take a connector. */
 function barList(R){
   const out=[],seen=new Set(),off=new Set(st.noBars||[]);if(!st.bars)return out;
-  R.joints.forEach((jt,ji)=>{if(!jt.weak||!jt.bar)return;const k=jointGap(R,ji);if(seen.has(k))return;seen.add(k);
-    const key=barKey(R,ji);out.push({k,key,a:jt.a,b:jt.b,on:!!jt.barOn,removed:off.has(key),conn:!!jt.connOn});});
+  R.joints.forEach((jt,ji)=>{if(!jt.weak||!jt.bar||!jt.need)return;const k=jointGap(R,ji);if(seen.has(k))return;seen.add(k);
+    const key=barKey(R,ji);out.push({k,key,a:jt.a,b:jt.b,on:!!jt.barOn,removed:off.has(key),conn:!!jt.connOn,
+      why:jt.needWhy,strain:+(jt.strain||0).toFixed(2),y:+connRowY(R,(jt.bar.y0+jt.bar.y1)/2).toFixed(2)});});
   return out;
 }
 /* gap ji is open for a connector: weak, no automatic bar drawn, no connector yet */
@@ -410,9 +576,10 @@ function elementGrid(R){
 }
 function structureChanged(plan,cc){
   const J=RING.joints,weak=J.filter(j=>j.weak),bars=J.filter(j=>j.barOn);
-  emit('structure',{mode:plan.mode,joints:J.length,weak:weak.length,bars:bars.length});
+  emit('structure',{mode:plan.mode,joints:J.length,weak:weak.length,need:J.filter(j=>j.need).length,bars:bars.length});
   RING.nComp=cc.comps;
   clearTimeout(FEM_STATE.timer);emit('analysis',{state:'busy'});
+  if(RING.needKey)return;                         /* the bar check is running: its answer starts the preview (needArrived) */
   FEM_STATE.timer=setTimeout(runAnalysis,30);    /* rebuilds are already debounced; the solve runs in a worker */
 }
 function runAnalysis(){
@@ -462,7 +629,7 @@ function applyStress(){
     j.util=pk;if(!worst||pk>worst.util)worst=j;}
   RING.analysis={peakU,medU,broken,sNom,F:st.load,sf:sfv0};RING.utilField=util;RING.utilGrid={nx:grid.nx,nz:grid.nz,te:grid.te};
   const sfv=peakU>0?1/peakU:Infinity;
-  const nBars=R.joints.filter(j=>j.barOn).length,nWeak=R.joints.filter(j=>j.weak&&!j.barOn&&!j.connOn).length;
+  const nBars=R.joints.filter(j=>j.barOn).length,nWeak=R.joints.filter(j=>j.need&&!j.barOn&&!j.connOn).length;
   emit('analysis',{state:'done',verdict:broken?'broken':sfv>=1.5?'good':sfv>=1?'marginal':'weak',broken,safety:sfv,
     peakMPa:Math.round(peakU*mt.yld),load:st.load,yieldMPa:mt.yld,bars:nBars,weakUnreinforced:nWeak,
     worst:worst&&R.joints.length?{a:worst.a,b:worst.b,mpa:Math.round(worst.util*mt.yld),bar:!!(worst.barOn||worst.connOn)}:null});
@@ -699,7 +866,7 @@ async function exportSTL(hT){
   const prog=p=>{emit('stl',{phase:'progress',progress:p});};
   let stats=null;
   try{
-    prog(0);await yieldMicro();
+    prog(0);await yieldMicro();await needWait();   /* the automatic bars of the shape on screen are settled */
     const R=RING,mt=METALS[st.metal];
     const nm=(st.text.trim().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'')||'RING')+'_UK-'+ukLabel(st.uk).replace('½','-half');
     const job=meshJob(R,hT||0.08,nm,prog);

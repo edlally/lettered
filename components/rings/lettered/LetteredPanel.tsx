@@ -13,13 +13,15 @@ type Id<T extends readonly { id: string }[]> = T[number]['id'];
 type Conn = { k: number; y: number } | { l: number; x: number; y: number };
 /** Everything the Lettered engine takes: the product (see LetteredDesign) plus the studio view. */
 type LetteredParams = {
-  text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; uk: number | null; width: number; thick: number; shank: number;
+  text: string; repeat: boolean; font: Id<typeof FONTS>; gap: Id<typeof GAPS>; uk: number | null; width: number; thick: number; shank: number; bandFit: boolean;
   metal: Id<typeof METALS>; finish: Id<typeof FINISHES>; bars: boolean; bevel: boolean; conns: Conn[]; noBars: string[];
   surface: SurfaceId; pose: Id<typeof POSES>; exposure: number; heat: boolean; load: number;
   lens: Id<typeof LENSES>; fov: number;
 };
 
 const mm = (x: number) => `${x.toFixed(1)} mm`;
+const BAND_FIT_HINT = 'The band runs on until it meets the end letters fully, closing the gap';
+
 /** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
 const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
 const pieceShort = (c: string) => (c === 'band' ? 'band' : c.trim() || '·');
@@ -139,9 +141,13 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
     return () => clearTimeout(t);
   }, [p.focus]);
 
+  const need = s?.need ?? 0;
   const barsHint = !s || s.mode === 'plain' || s.joints === 0 ? 'No letter joints to reinforce'
-    : v.bars ? (s.bars ? `${s.bars} thin joint${s.bars > 1 ? 's' : ''} reinforced from inside` : 'Every joint is already solid')
-    : s.weak ? `${s.weak} thin joint${s.weak > 1 ? 's' : ''} found` : 'Every joint is already solid';
+    : r?.barsChecking && s.weak ? 'Checking which joints need support…'
+    : v.bars ? (s.bars ? `${s.bars} joint${s.bars > 1 ? 's' : ''} that need${s.bars > 1 ? '' : 's'} support, reinforced from inside`
+      : need ? `${need} joint${need > 1 ? 's' : ''} need${need > 1 ? '' : 's'} support: bars removed or replaced by yours`
+      : s.weak ? 'Thin joints checked: none needs a bar' : 'Every joint is already solid')
+    : need ? `${need} joint${need > 1 ? 's' : ''} would need a bar` : s.weak ? 'Thin joints checked: none needs a bar' : 'Every joint is already solid';
 
   let stlText: ReactNode = 'Watertight, 1:1, millimetres.';
   if (p.stl?.phase === 'progress') stlText = `Building the solid… ${Math.round(p.stl.progress * 100)}%`;
@@ -230,6 +236,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
           <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
           <Slider label="Band width" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={mm(bandMM(v, r))}
             disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
+          {shankApplies && <Toggle label="Slot the band into the letters" hint={BAND_FIT_HINT} checked={!!v.bandFit} onChange={(bandFit) => p.update({ bandFit })} />}
         </Section>)}
 
         {tab === 'studio' && (<Section id="studio" title="Studio" index={i++}>
@@ -292,9 +299,16 @@ export function LetteredPartCard(p: PartCardProps) {
       p.onClose();
       if (thenPlace && v.conns.length < MAX_CONNECTORS) p.setTool('connector');
     };
+    const info = p.ring?.bars?.find((b) => b.key === key);
+    const pair = p.pair ? `${pieceName(p.pair.a)} and ${pieceName(p.pair.b)}` : 'these two pieces';
+    const why = info?.why === 'touch' ? `${pair} barely touch`
+      : info?.why === 'strain' && info.strain > 0 ? `the joint between ${pair} takes about ${info.strain.toFixed(1)}× the stress of the rest of the ring`
+      : `${pair} only touch over a short distance`;
+    const y = info?.y;
     return (
       <PartCardFrame title="Bar" onClose={p.onClose}>
-        <p className="card-hint">Added automatically: {p.pair ? `${pieceName(p.pair.a)} and ${pieceName(p.pair.b)}` : 'these two pieces'} only touch over a short distance, so a bar inside the ring holds them together.</p>
+        <p className="card-hint">Added automatically: {why}, so a bar inside the ring holds them together.{v.conns.length < MAX_CONNECTORS ? ' Drag the arrows on the ring to move it up or down.' : ''}</p>
+        {y != null && <div className="row-label gap-top"><span>Height</span><b className="num">{`${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`}</b></div>}
         {next ? (
           <div className="btn-row">
             <button type="button" className="btn sm" onClick={() => remove(false)}>Remove</button>
@@ -347,6 +361,7 @@ export function LetteredPartCard(p: PartCardProps) {
       <Slider label="Band width" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={mm(bandMM(v, p.ring))}
         disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
       <Slider label="Depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
+      {shankApplies && <div className="gap-top"><Toggle label="Slot into the letters" hint={BAND_FIT_HINT} checked={!!v.bandFit} onChange={(bandFit) => p.update({ bandFit })} /></div>}
       <p className="card-hint">Or drag the arrows on the ring.</p>
     </PartCardFrame>
   );

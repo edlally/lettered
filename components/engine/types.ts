@@ -17,9 +17,14 @@ export interface RingInfo {
   /** open gaps that could take a connector now */
   connSpots?: number;
   /** every gap where an automatic bar is possible: on = drawn, removed = in noBars (key), conn = a connector took its place */
-  bars?: { k: number; key: string; a: string; b: string; on: boolean; removed: boolean; conn: boolean }[];
+  /** automatic bars, one per gap that needs one: why = 'touch' (the pieces barely touch), 'strain' (the joint is the
+   *  ring's weak link in the stress check; strain = its peak over the rest of the ring), 'unknown' (check failed); y: height of its centre (mm) */
+  /** the stress check for the automatic bars is still running for this shape (bars may still appear or go) */
+  barsChecking?: boolean;
+  bars?: { k: number; key: string; a: string; b: string; on: boolean; removed: boolean; conn: boolean; why: 'touch' | 'strain' | 'unknown' | null; strain: number; y: number }[];
 }
-export interface StructureInfo { mode: string; joints: number; weak: number; bars: number }
+/** weak = thin joints found; need = thin joints the stress check says need a bar; bars = automatic bars drawn */
+export interface StructureInfo { mode: string; joints: number; weak: number; need: number; bars: number }
 export type AnalysisInfo =
   | { state: 'busy' }
   | { state: 'done'; verdict: 'good' | 'marginal' | 'weak' | 'broken'; broken: boolean; safety: number; peakMPa: number; load: number;

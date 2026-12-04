@@ -3,8 +3,8 @@
    Hover / select the ring's parts (the lettering, the plain back band), a text caret drawn on the face of the letters
    while the page edits the word, and an up/down gumball on the selected part: the letter height on the lettering,
    the width of the plain band on the band (shank, % of the letter height, shown in mm), the height of a connector.
-   Parts are 'letters', 'band', 'conn:<i>' (the i-th entry of st.conns) and 'bar:<k>' (the automatic bar at gap k; it has
-   no gumball, the page offers to remove it). The connector tool (setTool('connector')) previews where a bar would land
+   Parts are 'letters', 'band', 'conn:<i>' (the i-th entry of st.conns) and 'bar:<k>' (the automatic bar at gap k; its
+   gumball moves it up or down, which turns it into a connector at the new height, see barToConn). The connector tool (setTool('connector')) previews where a bar would land
    (two dashed lines) in an open gap between pieces, or between two strokes of one letter where that space is open to the
    ring's edge, and places it on click; over a closed gap or a closed space the cursor says no.
    Drawn on the host's overlay canvas (2D, CSS pixels, above the path-traced canvas); it never touches the path tracer.
@@ -186,16 +186,38 @@ function putConnY(ci,y){
   const list=st.conns.map((o,i)=>i===ci?Object.assign({},o,{y:ny}):o);ui.connY={ci,ring:R};set({conns:list});emit('params',{conns:list});
 }
 const connPos=y=>Math.abs(y)<0.05?'centred':`${Math.abs(y).toFixed(1)} mm ${y>0?'up':'down'}`;
+/* an automatic bar has a gumball too. It stays automatic until it moves: the first move turns it into a connector of
+   the customer's at the new height (same gap, same size), and the automatic bar is switched off for that joint
+   (st.noBars), so deleting the moved bar later really removes it. The drag carries on as that connector. */
+const autoBarY=k=>{const b=autoBarsAt(k),rc=b.length?nearestRect(b.map(o=>o.rect)):null;return rc&&RING?connRowY(RING,(rc.y0+rc.y1)/2):0;};
+const barMovable=k=>autoBarsAt(k).length>0&&(st.conns||[]).length<8;
+function barToConn(k,y){
+  const R=RING,b=autoBarsAt(k)[0];if(!R||!R.barD||!b||!barMovable(k))return null;const d=R.barD;
+  const rects=[];let ny=null;
+  for(const ji of connJoints(R,k)){const jt=R.joints[ji];if(!jt.rows||!jt.weak)continue;     /* every repeat of the gap */
+    const s0=connNearest(jt,Math.round(R.H/2-y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)continue;
+    rects.push(connFit(jt,s0,d,R.plan.cap));if(ny==null)ny=+connRowY(R,jt.rows.Y+s0+d.hbPx/2).toFixed(2);}
+  if(ny==null||Math.abs(ny-autoBarY(k))<0.01)return null;         /* nowhere to go, or not moved (yet) */
+  const live=new Set((R.bars||[]).map(o=>o.key)),off=(st.noBars||[]).filter(x=>live.has(x)&&x!==b.key);
+  if(off.length<8)off.push(b.key);                                 /* the list is full: the bar comes back if the connector goes */
+  const conns=(st.conns||[]).concat([{k,y:ny}]),ci=conns.length-1;
+  ui.pendingConn={ci,rect:nearestRect(rects)};ui.connY={ci,ring:R};      /* the copy the customer was looking at */
+  set({conns,noBars:off});emit('params',{conns,noBars:off});
+  ui.sel='conn:'+ci;emit('select',{part:'conn',index:ci,bbox:bboxOf(ui.sel),a:b.a,b:b.b,inside:false});
+  return {P:GIZMO.conn,ci};
+}
 const GIZMO={
   letters:{name:'Letters',get:()=>st.width,put:v=>putNum('width',v,0.5,4,12),perMM:()=>2,step:0.5,label:()=>`${st.width.toFixed(1)} mm`},
   band:{name:'Band',get:()=>st.shank,put:v=>putNum('shank',v,5,15,100),perMM:()=>RING?200/(RING.cap/RING.ppm):10,step:5,label:()=>`${bandMM().toFixed(1)} mm`},
   conn:{name:'Connector',get:ci=>st.conns[ci]?st.conns[ci].y:0,put:(v,ci)=>putConnY(ci,v),perMM:()=>1,step:0.25,label:ci=>connPos(st.conns[ci]?st.conns[ci].y:0)},
+  bar:{name:'Bar',get:k=>autoBarY(k),put:(v,k)=>barToConn(k,v),perMM:()=>1,step:0.25,label:k=>connPos(autoBarY(k))},
 };
 function gizmoGeom(C){
-  if(!GIZMO[partKind(ui.sel)])return null;                         /* an automatic bar has no gumball */
+  const kind=partKind(ui.sel);if(!GIZMO[kind])return null;
+  if(kind==='bar'&&!barMovable(partIdx(ui.sel)))return null;        /* eight connectors already: an automatic bar can't move */
   const b=ui.sel&&partBox(ui.sel);if(!b)return null;
   const lc=worldToLocal(C.pos);let ac=Math.atan2(lc[0],lc[2]);if(ui.edit)ac+=0.3;   /* beside the caret while typing */
-  if(partKind(ui.sel)==='conn')ac=0.5*(b.a0+b.a1);
+  if(kind==='conn'||kind==='bar')ac=0.5*(b.a0+b.a1);
   let a=ac;
   if(!b.full){const mid=0.5*(b.a0+b.a1),half=Math.max(0,0.5*(b.a1-b.a0)-0.06);let d=((ac-mid+Math.PI)%TAU+TAU)%TAU-Math.PI;d=Math.max(-half,Math.min(half,d));a=mid+d;}
   const B=onRing(b.ro-0.35,a,b.y1),A=localDirToWorld([0,1,0]);
@@ -294,7 +316,8 @@ function uiPointerDown(pt){
 }
 function uiGizmoDrag(pt,g){
   const along=(pt[0]-g.start[0])*g.dir[0]+(pt[1]-g.start[1])*g.dir[1];
-  g.dragging=true;g.P.put(g.v0+along/g.ppm*g.perMM,g.ci);
+  g.dragging=true;const r=g.P.put(g.v0+along/g.ppm*g.perMM,g.ci);
+  if(r&&r.P){g.P=r.P;g.ci=r.ci;}                                   /* an automatic bar became a connector: keep dragging it */
 }
 function uiGizmoUp(g,click){if(click&&!g.dragging&&g.zone!=='drag')g.P.put(g.P.get(g.ci)+(g.zone==='up'?g.P.step:-g.P.step),g.ci);}
 /* the two pieces a connector or an automatic bar joins (a piece is a character, ' ' for a gap bar, 'band' for the band) */

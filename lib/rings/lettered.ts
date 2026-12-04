@@ -99,6 +99,8 @@ export const letteredSchema = z.strictObject({
   width: stepped(RANGES.width),
   thick: stepped(RANGES.thick),
   shank: stepped(RANGES.shank),
+  /** the plain back band runs on into the letters at its ends until it meets them on every row (no gap left) */
+  bandFit: z.boolean().default(false), // designs from before the option keep the band as it was
   metal: z.enum(ids(METALS)),
   finish: z.enum(ids(FINISHES)),
   bars: z.boolean(),
@@ -109,7 +111,7 @@ export const letteredSchema = z.strictObject({
 export type LetteredDesign = z.infer<typeof letteredSchema>;
 
 export const LETTERED_DEFAULTS: LetteredDesign = {
-  text: 'FOREVER', repeat: false, font: 'archivo', gap: 'low', uk: null, width: 7, thick: 1.8, shank: 45,
+  text: 'FOREVER', repeat: false, font: 'archivo', gap: 'low', uk: null, width: 7, thick: 1.8, shank: 45, bandFit: false,
   metal: 'yellow', finish: 'polished', bars: true, bevel: true, conns: [], noBars: [],
 };
 
@@ -121,7 +123,7 @@ function migrate(d: Record<string, unknown>, from: number): Record<string, unkno
   if (cleanText(text) !== text) return null; // an apostrophe: the letters (and the price) would change
   const thick = typeof rest.thick === 'number' ? Math.max(RANGES.thick.min, rest.thick) : rest.thick;
   const uk = typeof us === 'number' ? Math.min(RANGES.uk.max, Math.max(RANGES.uk.min, usToUk(us))) : null;
-  return { ...rest, thick, uk, conns: [], noBars: [] };
+  return { ...rest, thick, uk, conns: [], noBars: [], bandFit: false };
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -153,7 +155,7 @@ export const lettered: RingDefinition<LetteredDesign> = {
   defaults: LETTERED_DEFAULTS,
   viewDefaults: { surface: 'studio', pose: 'lying', exposure: 1, heat: false, load: 20, lens: 'standard', fov: 170 },
   schema: letteredSchema,
-  designKeys: ['text', 'repeat', 'font', 'gap', 'uk', 'width', 'thick', 'shank', 'metal', 'finish', 'bars', 'bevel', 'conns', 'noBars'],
+  designKeys: ['text', 'repeat', 'font', 'gap', 'uk', 'width', 'thick', 'shank', 'bandFit', 'metal', 'finish', 'bars', 'bevel', 'conns', 'noBars'],
   migrate,
   size: {
     key: 'uk',
