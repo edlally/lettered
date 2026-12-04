@@ -15,7 +15,7 @@ export function SiteHeader() {
         <BagIcon />
         {n > 0 && <span className="count">{n}</span>}
       </button>
-      <a className="logo-slot" href={ASSET_BASE} aria-label="Softlabs, home">
+      <a className="logo-slot" href={ASSET_BASE} aria-label="softlabs, home">
         <Logo />
       </a>
     </header>
