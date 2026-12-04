@@ -9,12 +9,13 @@ export const FONTS = [
 
 /* Metals are picked in two steps: the colour (a swatch), then the grade (carat, or the kind of silver). Each metal id is
    one colour + grade; densities are typical published values (g/cm³) for casting alloys of that grade. */
+/* silver shows first in the colour swatches (owner, 2026-12-04); the page still opens on 18ct yellow gold (`defaults.metal`) */
 export const METAL_FAMILIES = [
+  { id: 'silver', label: 'Silver', swatch: 'linear-gradient(135deg,#ffffff,#d6d6d6 55%,#8e8e8e)' },
   { id: 'yellow', label: 'Yellow gold', swatch: 'linear-gradient(135deg,#ffe9a8,#d9a63a 55%,#8f661b)' },
   { id: 'white', label: 'White gold', swatch: 'linear-gradient(135deg,#ffffff,#cfcac1 55%,#8d8981)' },
   { id: 'rose', label: 'Rose gold', swatch: 'linear-gradient(135deg,#ffd9c9,#d89480 55%,#8f5444)' },
   { id: 'platinum', label: 'Platinum', swatch: 'linear-gradient(135deg,#f2f0ee,#aaa8a4 55%,#6b6965)' },
-  { id: 'silver', label: 'Silver', swatch: 'linear-gradient(135deg,#ffffff,#d6d6d6 55%,#8e8e8e)' },
 ] as const;
 export type MetalFamily = (typeof METAL_FAMILIES)[number]['id'];
 const metal = <I extends string>(id: I, family: MetalFamily, grade: string, label: string, swatch: string, density: number) =>
