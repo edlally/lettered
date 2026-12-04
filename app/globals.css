@@ -382,15 +382,15 @@ h1, h2, h3, p { margin: 0; }
 .tabs button.on { background: var(--seg-on); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 .viewbar {
   position: fixed; z-index: 15; bottom: 22px; left: calc((100% - var(--ui-right)) / 2); translate: -50% 0; transition: left 0.6s var(--ease);
-  display: flex; align-items: center; gap: 6px; padding: 5px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-border);
-  box-shadow: var(--shadow); -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%); animation: rise .7s var(--ease) both;
+  display: flex; align-items: center; gap: 6px; animation: rise .7s var(--ease) both;
 }
-.viewbar .seg { border-radius: 999px; }
+/* just the grey pill: no glass ring or white outline around it (owner, 2026-12-04) */
+.viewbar .seg { border-radius: 999px; background: var(--fill-2); -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%); }
 .viewbar .seg button { border-radius: 999px; padding: 7px 14px; }
 .hint { bottom: 76px; }
 /* phones: the lens switch sits top left, level with the bag and logo, clear of the ring and the sheet */
 @media (max-width: 899px) {
-  .viewbar { top: 12px; bottom: auto; left: 12px; translate: none; padding: 3px; box-shadow: none; }
+  .viewbar { top: 12px; bottom: auto; left: 12px; translate: none; }
   .viewbar .seg { padding: 2px; }
   .viewbar .seg button { padding: 5px 11px; font-size: 12.5px; }
   .hint { bottom: calc(50dvh + 26px); }
