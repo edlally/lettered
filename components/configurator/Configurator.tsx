@@ -13,7 +13,8 @@ import { registerStlExporter } from '@/lib/stlExport';
 import { ENGINE_VERSIONS } from '@/generated/engines';
 import { asset, DEPLOY_TARGET } from '@/lib/site';
 import { formatPrice } from '@/lib/money';
-import { LENSES, SURFACES } from '@/lib/studio';
+import { LENSES, SURFACES, type SurfaceId } from '@/lib/studio';
+import { Swatches } from '@/components/ui/controls';
 import { PANELS, PART_SECTION } from './panels';
 
 /** STL mesh tolerance in mm for the files Checkout downloads (0.08: what the old Standard button used). */
@@ -633,6 +634,13 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       )}
 
       <div className="status" ref={statusRef} aria-hidden />
+      {/* the studio colours, in place of the Studio tab (owner, 2026-12-04): under the render status while it shows,
+          then all the way up into the corner once it has faded (CSS: .status.is-on + .surface-dots) */}
+      {uiOn && 'surface' in params && (
+        <div className="surface-dots">
+          <Swatches label="Studio colour" options={SURFACES} value={params.surface as SurfaceId} onChange={(surface) => update({ surface })} />
+        </div>
+      )}
       <p className={`hint${hint ? ' is-on' : ''}`} aria-hidden>{hintText}</p>
       <div className={`toast${toast ? ' is-on' : ''}`} role="status" aria-live="polite">{toast}</div>
       {fatal && (

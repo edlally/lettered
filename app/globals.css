@@ -298,6 +298,17 @@ h1, h2, h3, p { margin: 0; }
   opacity: 0; transition: opacity 0.7s var(--ease);
 }
 .status.is-on { opacity: 0.7; }
+/* the three studio colours: centred on the bag and logo row, and pushed down under the status while it shows */
+.surface-dots {
+  position: fixed; z-index: 16; left: calc(var(--edge) - 4px); top: 28px;
+  /* up only once the status has all but faded (the delay), straight down when it shows. Opacity-only entrance:
+     a transform in the animation would hold the circles in place over the slide */
+  transition: transform 0.6s var(--ease) 0.5s; animation: dots-in .7s var(--ease) both;
+}
+@keyframes dots-in { from { opacity: 0; } to { opacity: 1; } }
+.status.is-on + .surface-dots { transform: translateY(26px); transition-delay: 0s; }
+.surface-dots .swatches { flex-wrap: nowrap; gap: 2px; }
+.surface-dots .swatches button { width: 28px; height: 28px; padding: 3px; }
 .hint {
   position: fixed; z-index: 10; left: 0; right: var(--ui-right); bottom: 24px; text-align: center; pointer-events: none;
   font-size: 12px; letter-spacing: 0.04em; color: var(--ink-2); opacity: 0; transform: translateY(6px); transition: opacity 0.9s var(--ease), transform 0.9s var(--ease);
@@ -367,6 +378,8 @@ h1, h2, h3, p { margin: 0; }
   .dock { top: auto; left: 12px; right: 12px; width: max-content; margin: 0 auto; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateY(16px); }
   .dock.is-on { transform: none; }
   .status { top: 58px; left: 16px; } /* under the lens switch */
+  .surface-dots { left: 10px; top: 50px; } /* under the lens switch, then under the status while it shows */
+  .status.is-on + .surface-dots { transform: translateY(24px); }
   .hint { right: 0; }
   .toast, .loader { left: 50%; }
   .loader { top: calc(56px + (50dvh - 56px) / 2); }

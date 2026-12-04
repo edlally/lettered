@@ -10,7 +10,7 @@ import {
   cleanText, FAMILY_DEFAULT, FINISHES, FONTS, GAPS, MAX_CONNECTORS, MAX_REMOVED_BARS, METAL_FAMILIES, METALS, pieceName, RANGES, removeBar,
   SIZE_OPTIONS, sizeAlso, TEXT_MAX, type MetalFamily, type MetalId,
 } from '@/lib/rings/lettered';
-import { FOV_RANGE, type LENSES, POSES, SURFACES, type SurfaceId } from '@/lib/studio';
+import type { LENSES, POSES, SurfaceId } from '@/lib/studio';
 
 type Id<T extends readonly { id: string }[]> = T[number]['id'];
 type Conn = { k: number; y: number } | { l: number; x: number; y: number };
@@ -26,13 +26,14 @@ const mm = (x: number) => `${x.toFixed(1)} mm`;
 
 /** Width of the plain back band: `shank` is a % of the letter height (same sum as the engine's gumball label). */
 const bandMM = (v: LetteredParams, r: RingInfo | null) => (v.shank / 100) * (r?.letterHeight ?? v.width);
-type TabId = 'design' | 'strength' | 'studio';
+/* Proportions has its own tab and the Studio tab went: the studio colours are three circles top left, by the render
+   status (Configurator). Letter depth stays in Strength, letter height is in Design too (owner, 2026-12-04). */
+type TabId = 'design' | 'strength' | 'proportions';
 const TABS: { id: TabId; label: string }[] = [
-  { id: 'design', label: 'Design' }, { id: 'strength', label: 'Strength' }, { id: 'studio', label: 'Studio' },
+  { id: 'design', label: 'Design' }, { id: 'strength', label: 'Strength' }, { id: 'proportions', label: 'Proportions' },
 ];
 const SEC_TAB: Record<string, TabId> = {
-  word: 'design', size: 'design', metal: 'design', stress: 'strength', supports: 'strength', proportions: 'strength',
-  studio: 'studio',
+  word: 'design', size: 'design', metal: 'design', stress: 'strength', supports: 'strength', proportions: 'proportions',
 };
 
 /** Why a connector can't be added right now (or null if it can; an empty string blocks without a message). A gap takes
@@ -196,6 +197,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
             </div>
           )}
           <Toggle label="Mark the seams" hint="A fine line where letters meet" checked={v.bevel} onChange={(bevel) => p.update({ bevel })} />
+          <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
           {r && r.letterScale < 99 && <p className="note">Letters scaled to {r.letterScale}% to fit.</p>}
         </Section>)}
 
@@ -206,6 +208,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
         {tab === 'design' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>{p.metals}</Section>)}
 
         {tab === 'strength' && (<Section id="stress" title="Strength" index={i++}>
+          <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
           <Toggle label="Show stress on the ring" hint="Warm colours bend first" checked={v.heat} onChange={setHeat} />
           {v.heat && (<div className="legend" aria-hidden><i /><div><span>Low</span><span>Yield</span></div></div>)}
           <Slider label="Force" min={5} max={80} step={5} value={v.load} onChange={(load) => p.update({ load })} display={`${v.load} N`} />
@@ -223,29 +226,12 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
           </div>
         </Section>)}
 
-        {tab === 'strength' && (<Section id="proportions" title="Proportions" index={i++}>
+        {tab === 'proportions' && (<Section id="proportions" title="Proportions" index={i++}>
           <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
-          <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
           <Slider label="Band width" {...RANGES.shank} value={v.shank} onChange={(shank) => p.update({ shank })} display={mm(bandMM(v, r))}
             disabled={!shankApplies} hint={shankApplies ? undefined : 'Only when the word doesn’t fill the ring'} />
           {shankApplies && <Toggle label="Fit band to letters" checked={!!v.bandFit} onChange={(bandFit) => p.update({ bandFit })} />}
         </Section>)}
-
-        {tab === 'studio' && (<Section id="studio" title="Studio" index={i++}>
-          <div className="row-label">
-            <span>Surface</span>
-            <Swatches label="Surface" options={SURFACES} value={v.surface} onChange={(surface) => p.update({ surface })} />
-          </div>
-          {v.lens === 'fisheye' && (
-            <Slider label="Angle of view" {...FOV_RANGE} value={v.fov} onChange={(fov) => p.update({ fov })} display={`${v.fov}°`} />
-          )}
-          <div className="row-label">
-            <span>Pose</span>
-            <Segmented label="Pose" options={POSES} value={v.pose} onChange={(pose) => p.update({ pose })} />
-          </div>
-          <Slider label="Light" min={0.4} max={2.2} step={0.05} value={v.exposure} onChange={(exposure) => p.update({ exposure })} display={`${v.exposure.toFixed(2)}×`} />
-        </Section>)}
-
       </div>
 
       <div className="panel-foot">
