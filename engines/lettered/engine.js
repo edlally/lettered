@@ -25,7 +25,7 @@ async function loadFonts(){
   }));
 }
 /* ---------------------------------------------------------------- state */
-const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,bandFit:false,
+const st={text:'FOREVER',repeat:false,font:'archivo',gap:'low',uk:13,width:7,thick:1.8,shank:45,bandFit:true,
   metal:'yellow18',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
   conns:[],noBars:[]};
 /* UK (BS 6820) ring sizes: A = 0, B = 1, ... in half-size steps; inside circumference 37.5 mm + 1.25 mm a size */
