@@ -84,11 +84,22 @@ h1, h2, h3, p { margin: 0; }
 
 /* ─── top right: bag + logo ─── */
 .topbar { position: fixed; z-index: 30; top: 22px; right: var(--edge); display: flex; align-items: center; gap: 12px; }
-.logo-slot {
-  height: 40px; padding: 0 4px; display: flex; align-items: center; color: var(--ink); text-decoration: none; border-radius: 999px;
-  background: var(--glass); border: 1px dashed color-mix(in srgb, var(--ink) 30%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%);
+/* the Softlabs logo (owner, 2026-12-04): the placeholder's dashed pill went. The letters are a mask (Logo.tsx) filled
+   with a gradient: the artwork's own grey on the dark scene, lighter on the light ones. Registered colours, so the
+   gradient fades between them when the scene changes. */
+.logo-slot { height: 40px; padding: 0 2px; display: flex; align-items: center; text-decoration: none; border-radius: 6px; }
+.logo-slot:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
+@property --logo-top { syntax: '<color>'; inherits: true; initial-value: #a8a8a8; }
+@property --logo-bot { syntax: '<color>'; inherits: true; initial-value: #8d8d8d; }
+.logo-mark {
+  display: block; width: 132px; height: 22px; /* the artwork is 5.98 : 1 */
+  --logo-top: #a8a8a8; --logo-bot: #8d8d8d;
+  background: linear-gradient(var(--logo-top), var(--logo-bot));
+  -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center; mask-position: center;
+  transition: --logo-top 0.6s var(--ease), --logo-bot 0.6s var(--ease);
 }
+:root[data-tone='dark'] .logo-mark { --logo-top: #8a8a8a; --logo-bot: #6f6f6f; }
 .icon-btn {
   height: 40px; min-width: 40px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   border-radius: 999px; border: 1px solid var(--glass-border); background: var(--glass); color: var(--ink);
@@ -366,7 +377,7 @@ h1, h2, h3, p { margin: 0; }
   :root { --edge: 14px; --ui-right: 0px; }
   .topbar { top: 12px; right: 12px; gap: 8px; }
   .logo-slot { height: 34px; }
-  .logo-slot svg { width: 110px; height: 30px; }
+  .logo-mark { width: 102px; height: 17px; }
   .icon-btn { height: 34px; min-width: 34px; }
   .panel { left: 12px; right: 12px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; max-height: 50dvh; border-radius: 22px; transform: translateY(28px); }
   .panel.is-in.is-min { transform: translateY(calc(100% + 28px)); }
