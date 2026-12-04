@@ -61,7 +61,9 @@ function cardSpot(ring: BBox | null, part: BBox | null, w: number, h: number, pr
     const ox = Math.max(0, Math.min(o.left + w, r.x1) - Math.max(o.left, r.x0)), oy = Math.max(0, Math.min(o.top + h, r.y1) - Math.max(o.top, r.y0));
     const covered = (ox * oy) / (w * h), dist = Math.hypot(o.left + w / 2 - fx, o.top + h / 2 - fy);
     const corner = o.side.length === 2 ? (covered > 0.6 ? -60 : 25) : 0;
-    const score = covered * 1000 + dist * 0.08 + corner + (prev && o.side !== prev ? 30 : 0);
+    // desktop: the card prefers the left of the screen (owner, 2026-12-04); other sides only when the left would cover the ring
+    const leftward = o.side === 'left' ? 0 : o.side === 'tl' || o.side === 'bl' ? 40 : 160;
+    const score = covered * 1000 + dist * 0.08 + corner + leftward + (prev && o.side !== prev ? 30 : 0);
     if (score < bestScore) { bestScore = score; best = o; }
   }
   return best;

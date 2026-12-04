@@ -47,7 +47,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `43769e3` | | polish: minimisable panel, gold carats and tarnish-resistant silver, size picker with diameters, several connectors per gap, 1 mm bars, tidier phone layout |
 | `cdbe007` | | bright white studio (after your reference photo), panel comes back when a part card closes, rendering indicator top left, EU/US sizes in the size list |
 | `265642f` | | prebuild checkout downloads the STL; Share & 3D file section and several hint texts removed |
-| latest `main` | | the Lettering / Band card moves further from the ring as you zoom out, for balance |
+| `cb4499d` | | the Lettering / Band card moves further from the ring as you zoom out, for balance |
+| latest `main` | | the Lettering / Band card prefers the left of the screen |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
