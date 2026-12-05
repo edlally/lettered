@@ -11,7 +11,6 @@ const serif = Cormorant_Garamond({ subsets: ['latin'], weight: ['400', '500', '6
 
 export const metadata: Metadata = {
   title: { default: SITE.name || 'Ring studio', template: SITE.name ? `%s · ${SITE.name}` : '%s' },
-  description: 'Design your own ring, see it rendered live, and order it — cast and hand-finished to order.',
 };
 
 export const viewport: Viewport = {

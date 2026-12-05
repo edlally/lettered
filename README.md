@@ -66,7 +66,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `6d8d4cc` | | metal choice right under the word field (Design tab, phone sheet, Lettering card) |
 | `c1de96d` | | logo a lighter grey on the white and rose studios; the rendering counter under the studio colour circles |
 | `377441b` | | logo back to near black on the white and rose studios (the counter stays under the circles) |
-| latest `main` | | browser tab title just "softlabs" |
+| `a28dc42` | | browser tab title just "softlabs" |
+| latest `main` | | no meta description (link previews show only the title) |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
