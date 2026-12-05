@@ -38,11 +38,11 @@ const SEC_TAB: Record<string, TabId> = {
 };
 
 /** Why a connector can't be added right now (or null if it can; an empty string blocks without a message). A gap takes
-    one wherever there is open space between its two pieces (a thin joint or a solid one); a closed gap never does. */
+    one only while it is open: the two pieces don't join by their own shape and no bar closes it. */
 function connBlock(v: LetteredParams, r: RingInfo | null): string | null {
   if (v.conns.length >= MAX_CONNECTORS) return '';   // at the limit: the button just greys out (the owner had the message removed)
   if (r && !r.connSpots) {
-    return 'There’s no open space left for a bar: every gap and space is closed or full.';   // a gap with an automatic bar still takes one (it replaces the bar)
+    return 'Every gap is already joined and no letter has an open space for a bar.';   // a gap with an automatic bar still takes one (it replaces the bar)
   }
   return null;
 }
@@ -287,7 +287,6 @@ export function LetteredPartCard(p: PartCardProps) {
     const info = p.ring?.bars?.find((b) => b.key === key);
     const pair = p.pair ? `${pieceName(p.pair.a)} and ${pieceName(p.pair.b)}` : 'these two pieces';
     const why = info?.why === 'touch' ? `${pair} barely touch`
-      : info?.why === 'closing' ? `${pair} meet here to close the ring`
       : info?.why === 'strain' && info.strain > 0 ? `the joint between ${pair} takes about ${info.strain.toFixed(1)}× the stress of the rest of the ring`
       : `${pair} only touch over a short distance`;
     const y = info?.y;
@@ -313,9 +312,8 @@ export function LetteredPartCard(p: PartCardProps) {
     return (
       <PartCardFrame title="Connector" onClose={p.onClose}>
         <div className="row-label gap-top"><span>Height</span><b className="num">{`${y >= 0 ? '+' : ''}${y.toFixed(2)} mm`}</b></div>
-        {placed && !placed.ok && <p className="card-hint">{placed.why === 'joined' ? 'The letters are joined all the way up here, so there’s no space for it with the current word.'
-          : placed.why === 'twice' ? 'It overlaps another bar in this gap: move one of them up or down.'
-          : placed.why === 'closed' ? `That space ${'l' in c ? 'inside the letter' : 'between the letters'} is closed now, so it can’t take a bar.`
+        {placed && !placed.ok && <p className="card-hint">{placed.why === 'joined' ? 'The letters already join here, so it isn’t needed with the current word.'
+          : placed.why === 'twice' ? 'It overlaps another bar in this gap: move one of them up or down.' : placed.why === 'closed' ? 'That space inside the letter is closed now, so it can’t take a bar.'
           : 'No room for it here with the current letters.'}</p>}
         <div className="btn-row">
           <button type="button" className="btn sm" onClick={() => { p.update({ conns: v.conns.filter((_, j) => j !== i) }); p.onClose(); }}>Remove</button>

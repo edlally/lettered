@@ -194,7 +194,7 @@ const barMovable=k=>autoBarsAt(k).length>0&&(st.conns||[]).length<8;
 function barToConn(k,y){
   const R=RING,b=autoBarsAt(k)[0];if(!R||!R.barD||!b||!barMovable(k))return null;const d=R.barD;
   const rects=[];let ny=null;
-  for(const ji of connJoints(R,k)){const jt=R.joints[ji];if(!gapOpen(R,ji))continue;     /* every repeat of the gap */
+  for(const ji of connJoints(R,k)){const jt=R.joints[ji];if(!jt.rows||!jt.weak)continue;     /* every repeat of the gap */
     const s0=connNearest(jt,Math.round(R.H/2-y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap);if(s0<0)continue;
     rects.push(connFit(jt,s0,d,R.plan.cap));if(ny==null)ny=+connRowY(R,jt.rows.Y+s0+d.hbPx/2).toFixed(2);}
   if(ny==null||Math.abs(ny-autoBarY(k))<0.01)return null;         /* nowhere to go, or not moved (yet) */
@@ -261,9 +261,8 @@ function ringPointAt(x,y){
   return null;
 }
 /* where a connector would land for the pointer at pt: the nearest gap, at the nearest height where one fits clear of
-   the connectors already there. Any gap with open space between its pieces takes one, thin joint or solid (gapOpen,
-   m7; an automatic bar there is replaced by the customer's); a closed gap doesn't ({hit, closed}: the pointer is on a
-   closed gap row, or the gap has no open space). */
+   the connectors already there. Only a thin gap takes one (gapOpen, m7): the pieces don't join by their shape (an
+   automatic bar there is replaced by the customer's). */
 function connCandidate(pt){
   const R=RING;if(!R||!R.barD||!pt||R.plan.mode==='plain')return null;const h=ringPointAt(pt[0],pt[1]);if(!h)return null;
   const x=h.u*R.W,d=R.barD,J=R.joints;let best=-1,bd=1e9;
@@ -275,9 +274,8 @@ function connCandidate(pt){
   for(let i=0;i<J.length&&best<0;i++){const rs=J[i].rows;if(!rs)continue;const r=Math.round(row-rs.Y);if(r<0||r>=rs.h||!rs.ok[r])continue;
     for(const o of [0,R.W,-R.W]){const xx=x+o;if(xx>=rs.xa[r]-0.15*R.ppm&&xx<=rs.xb[r]+0.15*R.ppm&&rs.xb[r]-rs.xa[r]>0.75){best=i;bd=0;break;}}}
   if(best<0)for(let i=0;i<J.length;i++){const dx=Math.abs((((x-J[i].x)%R.W)+R.W*1.5)%R.W-R.W/2);if(dx<bd){bd=dx;best=i;}}
-  if(best<0||bd>0.8*R.cap||!J[best].rows)return {hit:true};
-  const jt=J[best];if(gapClosedAt(jt,row-jt.rows.Y)||!gapOpen(R,best))return gapAny(R,best)?{hit:true,closed:true}:{hit:true};
-  const s0=connNearest(jt,Math.round(row-jt.rows.Y-d.hbPx/2),d,R.plan.cap,gapBusy(R,best,-1));if(s0<0)return {hit:true};
+  if(best<0||bd>0.8*R.cap||!J[best].rows||!gapOpen(R,best))return {hit:true};
+  const jt=J[best],s0=connNearest(jt,Math.round(R.H/2-h.y*R.ppm-jt.rows.Y-d.hbPx/2),d,R.plan.cap,gapBusy(R,best,-1));if(s0<0)return {hit:true};
   const rect=connFit(jt,s0,d,R.plan.cap);
   return {hit:true,ji:best,k:R.plan.mode==='cyc'?best%R.plan.pieces.length:best,rect,y:+connRowY(R,rect.y0+d.hbPx/2).toFixed(2),a:jt.a,b:jt.b};
 }
