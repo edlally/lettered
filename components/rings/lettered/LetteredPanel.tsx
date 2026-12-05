@@ -34,7 +34,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'design', label: 'Design' }, { id: 'strength', label: 'Strength' }, { id: 'proportions', label: 'Proportions' },
 ];
 const SEC_TAB: Record<string, TabId> = {
-  word: 'design', size: 'design', metal: 'design', stress: 'strength', supports: 'strength', proportions: 'proportions',
+  word: 'design', metal: 'design', lettering: 'design', size: 'design', stress: 'strength', supports: 'strength', proportions: 'proportions',
 };
 
 /** Why a connector can't be added right now (or null if it can; an empty string blocks without a message). A gap takes
@@ -61,6 +61,17 @@ function MetalPicker({ value, onChange }: { value: MetalId; onChange: (m: MetalI
       <Swatches label="Metal colour" options={METAL_FAMILIES} value={m.family} onChange={pickFamily} />
       {grades.length > 1 && <div className="gap-top"><Segmented label="Grade" options={grades} value={m.id} onChange={onChange} /></div>}
       {m.id === 'silver-tr' && <p className="note">Silver alloyed to resist tarnish, so it stays bright for longer.</p>}
+    </>
+  );
+}
+
+/** Metal colour, grade and finish. It sits right under the word field everywhere the word field is: the Design tab and
+    the Lettering card (owner, 2026-12-05: "put the metal selection section under the word field in the ui. In all areas"). */
+function MetalChoice({ v, update }: { v: LetteredParams; update: PanelProps['update'] }) {
+  return (
+    <>
+      <MetalPicker value={v.metal} onChange={(metal) => update({ metal })} />
+      <div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => update({ finish })} /></div>
     </>
   );
 }
@@ -117,12 +128,7 @@ function ConnectorTool({ v, ring, tool, setTool }: { v: LetteredParams; ring: Ri
 export function LetteredPanel(p: PanelProps) {
   const v = p.params as LetteredParams;
   const metal = METALS.find((m) => m.id === v.metal);
-  const metals = (
-    <>
-      <MetalPicker value={v.metal} onChange={(m) => p.update({ metal: m })} />
-      <div className="gap-top"><Segmented label="Finish" options={FINISHES} value={v.finish} onChange={(finish) => p.update({ finish })} /></div>
-    </>
-  );
+  const metals = <MetalChoice v={v} update={p.update} />;
   return <FullPanel {...p} v={v} word={<WordField text={v.text} onChange={(text) => p.update({ text })} />} metals={metals} metalLabel={metal?.label ?? ''} />;
 }
 
@@ -188,8 +194,11 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
       </div>
       {p.selected && <div className="sheet-card" role="dialog" aria-label="Edit this part of the ring">{p.selected}</div>}
       <div className="panel-body" ref={bodyRef} key={tab}>
-        {tab === 'design' && (<Section id="word" title="Word" index={i++}>
-          {p.word}
+        {tab === 'design' && (<Section id="word" title="Word" index={i++}>{p.word}</Section>)}
+
+        {tab === 'design' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>{p.metals}</Section>)}
+
+        {tab === 'design' && (<Section id="lettering" index={i++}>
           <Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} />
           {v.text.trim().includes(' ') && (
             <div className="row-label">
@@ -205,8 +214,6 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
         {tab === 'design' && (<Section id="size" title="Ring size" aside={v.uk != null ? sizeAlso(v.uk) : undefined} index={i++}>
           <SizePicker uk={v.uk} onChange={(uk) => p.update({ uk })} />
         </Section>)}
-
-        {tab === 'design' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>{p.metals}</Section>)}
 
         {tab === 'strength' && (<Section id="stress" title="Strength" index={i++}>
           <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
@@ -311,6 +318,8 @@ export function LetteredPartCard(p: PartCardProps) {
       <PartCardFrame title="Lettering" onClose={p.onClose}>
         <p className="card-hint">{p.tool ? 'Placing a connector.' : p.editing ? 'Type to change the word on the ring, or here.' : 'Click the letters to type, or change the word here.'}</p>
         <div className="gap-top"><WordField compact text={v.text} onChange={(text) => p.update({ text })} /></div>
+        <div className="row-label"><span>Metal</span><small>{METALS.find((m) => m.id === v.metal)?.label ?? ''}</small></div>
+        <MetalChoice v={v} update={p.update} />
         <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
         <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
         {v.text.trim().includes(' ') && (
