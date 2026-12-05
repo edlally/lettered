@@ -634,8 +634,8 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       )}
 
       <div className="status" ref={statusRef} aria-hidden />
-      {/* the studio colours, in place of the Studio tab (owner, 2026-12-04): under the render status while it shows,
-          then all the way up into the corner once it has faded (CSS: .status.is-on + .surface-dots) */}
+      {/* the studio colours, in place of the Studio tab (owner, 2026-12-04): in the top-left corner, with the render
+          status just under them (owner, 2026-12-05) */}
       {uiOn && 'surface' in params && (
         <div className="surface-dots">
           <Swatches label="Studio colour" options={SURFACES} value={params.surface as SurfaceId} onChange={(surface) => update({ surface })} />
