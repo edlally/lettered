@@ -60,14 +60,14 @@ export function Swatches<T extends string>({ label, options, value, onChange, si
   );
 }
 
-export function Tiles<T extends string>({ label, options, value, onChange, sample, fontOf }: { label: string; options: readonly Option<T>[]; value: T; onChange: (v: T) => void; sample: string; fontOf: (id: T) => string }) {
+export function Tiles<T extends string>({ label, options, value, onChange, sample, fontOf }: { label: string; options: readonly Option<T>[]; value: T; onChange: (v: T) => void; sample: (id: T) => string; fontOf: (id: T) => string }) {
   const keys = useArrowKeys(options, value, onChange);
   return (
-    <div className="tiles" role="radiogroup" aria-label={label} onKeyDown={keys}>
+    <div className="tiles" role="radiogroup" aria-label={label} onKeyDown={keys} style={{ gridTemplateColumns: `repeat(${Math.min(5, options.length)}, minmax(0, 1fr))` }}>
       {options.map((o) => (
         <button key={o.id} data-id={o.id} type="button" role="radio" aria-checked={o.id === value} tabIndex={o.id === value ? 0 : -1}
           className={`tile${o.id === value ? ' on' : ''}`} onClick={() => onChange(o.id)}>
-          <b style={{ fontFamily: fontOf(o.id) }} aria-hidden>{sample}</b>
+          <b style={{ fontFamily: fontOf(o.id) }} aria-hidden>{sample(o.id)}</b>
           <span>{o.label}</span>
         </button>
       ))}

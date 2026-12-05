@@ -6,7 +6,7 @@ import os, hashlib
 ROOT = os.path.dirname(os.path.abspath(__file__))
 rd = lambda *p: open(os.path.join(ROOT, *p), encoding='utf-8').read()
 MODULES = ['m1_util', 'm7_struct', 'm8_ui3d']   # ORDER MATTERS (later modules use earlier ones)
-FONTS = ['archivo']
+FONTS = ['archivo', 'helvetica']
 
 def engine():
     s = rd('engine.js').replace('/*@@INCLUDE@@*/', ''.join(rd('mod', n + '.js') + '\n' for n in MODULES))

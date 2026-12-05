@@ -191,6 +191,7 @@ h1, h2, h3, p { margin: 0; }
   font: 600 22px/1.2 var(--font-sans), system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase;
   transition: background-color 0.2s, border-color 0.2s;
 }
+.word-field.is-lower .word { text-transform: lowercase; letter-spacing: 0.04em; }
 .word::placeholder { color: var(--ink-3); opacity: 0.7; }
 .word:focus { background: var(--glass-strong); border-color: var(--line); }
 .word-meta { display: flex; justify-content: space-between; gap: 10px; margin-top: 7px; font-size: 11.5px; color: var(--ink-3); }
@@ -201,6 +202,7 @@ h1, h2, h3, p { margin: 0; }
   border: 1px solid var(--line); background: transparent; transition: background-color 0.2s, color 0.2s, border-color 0.2s;
 }
 .tile b { font-size: 18px; font-weight: 400; line-height: 1; }
+.tiles + .toggle { margin-top: 10px; }
 .tile span { font-size: 10.5px; letter-spacing: 0.04em; color: var(--ink-2); }
 .tile:hover { background: var(--fill); }
 .tile.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

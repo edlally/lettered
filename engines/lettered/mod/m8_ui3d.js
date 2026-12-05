@@ -93,7 +93,7 @@ function connRect(ci){
   const pd=ui.pendingConn;return pd&&pd.ci===ci?pd.rect:null;
 }
 function partBox(part){
-  const R=RING;if(!R)return null;const pl=R.plan,g=R.g,mm=0.35,capMM=R.cap/R.ppm,ins=R.inst||[],pad=mm/g.rmid;
+  const R=RING;if(!R)return null;const pl=R.plan,g=R.g,mm=0.35,hl=R.halfMM,ins=R.inst||[],pad=mm/g.rmid;
   const ang=x=>(x/R.W-0.5)*TAU;
   if(partKind(part)==='conn'){
     const ci=partIdx(part),c=st.conns[ci],rc=connRect(ci);if(!c||!rc)return null;
@@ -107,8 +107,8 @@ function partBox(part){
   }
   const ext=()=>{let x0=1e9,x1=-1e9;for(const it of ins){const s=inkSpan(it);x0=Math.min(x0,s[0]);x1=Math.max(x1,s[1]);}return [x0,x1];};
   if(part==='letters'){
-    if(pl.mode==='shank'&&ins.length){const [x0,x1]=ext();return {a0:ang(x0)-pad,a1:ang(x1)+pad,full:false,y0:-capMM/2-mm,y1:capMM/2+mm,ri:g.rin-mm,ro:g.rout+mm};}
-    return {a0:-Math.PI,a1:Math.PI,full:true,y0:-capMM/2-mm,y1:capMM/2+mm,ri:g.rin-mm,ro:g.rout+mm};
+    if(pl.mode==='shank'&&ins.length){const [x0,x1]=ext();return {a0:ang(x0)-pad,a1:ang(x1)+pad,full:false,y0:-hl-mm,y1:hl+mm,ri:g.rin-mm,ro:g.rout+mm};}
+    return {a0:-Math.PI,a1:Math.PI,full:true,y0:-hl-mm,y1:hl+mm,ri:g.rin-mm,ro:g.rout+mm};
   }
   if(part==='band'&&pl.mode==='shank'&&ins.length){
     const [x0,x1]=ext(),hS=Math.max(6,Math.round(st.shank/100*R.cap))/R.ppm,step=Math.min(0.4,0.2*(g.rout-g.rin));
@@ -123,7 +123,7 @@ function boxScreen(b,C){
 }
 /* screen boxes (CSS px) of the whole ring and of the selected part, for page UI that must keep clear of the ring */
 function layout(){
-  const R=RING;if(!R)return {ring:null,part:null};const C=getCamera(),g=R.g,h=ringInfo.boundH||R.cap/R.ppm/2+0.3,ro=ringInfo.boundR||g.rout+0.3;
+  const R=RING;if(!R)return {ring:null,part:null};const C=getCamera(),g=R.g,h=ringInfo.boundH||R.halfMM+0.3,ro=ringInfo.boundR||g.rout+0.3;
   let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
   for(let i=0;i<32;i++){const a=i/32*TAU;for(const y of [-h,h]){const q=project(onRing(ro,a,y),C);if(q){x0=Math.min(x0,q[0]);y0=Math.min(y0,q[1]);x1=Math.max(x1,q[0]);y1=Math.max(y1,q[1]);}}}
   return {ring:x0<x1?{x0,y0,x1,y1}:null,part:ui.sel?bboxOf(ui.sel):null};
@@ -250,7 +250,7 @@ function setTool(t){
 /* first point of the lettering band (letters or the gaps between them) along the pointer ray */
 function ringPointAt(x,y){
   const R=RING;if(!R)return null;const g=R.g,{ro,rd}=screenRay(x,y),lo=worldToLocal(ro),ld=worldDirToLocal(rd);
-  const Rb=g.rout+0.05,hh=R.cap/R.ppm/2+0.2;
+  const Rb=g.rout+0.05,hh=R.halfMM+0.2;
   const a=ld[0]*ld[0]+ld[2]*ld[2],bq=lo[0]*ld[0]+lo[2]*ld[2],cq=lo[0]*lo[0]+lo[2]*lo[2]-Rb*Rb;let t0=-1e9,t1=1e9;
   if(a>1e-9){const di=bq*bq-a*cq;if(di<0)return null;const sq=Math.sqrt(di);t0=(-bq-sq)/a;t1=(-bq+sq)/a;}else if(cq>0)return null;
   if(Math.abs(ld[1])>1e-9){const ta=(-hh-lo[1])/ld[1],tb=(hh-lo[1])/ld[1];t0=Math.max(t0,Math.min(ta,tb));t1=Math.min(t1,Math.max(ta,tb));}
@@ -371,9 +371,9 @@ function drawBox(c,b,C,strong){
 }
 function drawCaret(c,C,now){
   if(!ui.edit||ui.sel!=='letters'||!RING)return;
-  const x=caretX(ui.edit.caret),g=RING.g,capMM=RING.cap/RING.ppm;
+  const x=caretX(ui.edit.caret),g=RING.g,hl=RING.halfMM;
   const a=x==null?Math.atan2(worldToLocal(C.pos)[0],worldToLocal(C.pos)[2]):(x/RING.W-0.5)*TAU;
-  const pts=[];for(let i=0;i<=6;i++)pts.push(project(onRing(g.rout+0.25,a,-0.56*capMM+1.12*capMM*i/6),C));
+  const pts=[];for(let i=0;i<=6;i++)pts.push(project(onRing(g.rout+0.25,a,-1.12*hl+2.24*hl*i/6),C));
   if(pts.some(p=>!p))return;
   if(((now-ui.editAt)%1060)>560)return;                         /* blink, solid right after each change */
   c.lineCap='round';
@@ -431,6 +431,13 @@ function drawOverlay(now,dragging){
   const want=ui.interactive&&RING&&(ui.hover||ui.sel||(ui.tool&&ui.preview))&&(fishMix===0||fishMix===1);
   if(!want){if(ui.drawn){c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,o.width,o.height);ui.drawn=false;}ui.gizmo=null;return;}
   const W=canvas.clientWidth,H=canvas.clientHeight,dpr=Math.min(2,window.devicePixelRatio||1);
+  /* redrawn only when something it shows has changed (and at least once a second): an unchanged overlay costs nothing,
+     so a selected part no longer keeps the page drawing every frame once the render has settled */
+  const blink=ui.edit&&ui.sel==='letters'?(((now-ui.editAt)%1060)>560?1:0):0;
+  const sig=[W,H,dpr,cam.az,cam.el,cam.dist,ringInfo.cy,fishMix,insets.left,insets.top,insets.right,insets.bottom,RING,RING&&RING.evt,
+    ui.hover,ui.sel,ui.tool,ui.preview,ui.gizmoHot,blink,ui.edit&&ui.edit.caret,ui.edit&&ui.edit.text,ui.connY,ui.styleV,st.conns,st.noBars,st.shank,st.width,st.thick,ui.pendingConn];
+  if(!dragging&&!down&&ui.drawn&&ui.sig&&now-ui.drawnAt<1000&&sig.every((v,i)=>v===ui.sig[i])){followCaret(getCamera());return;}
+  ui.sig=sig;ui.drawnAt=now;
   if(o.width!==Math.round(W*dpr)||o.height!==Math.round(H*dpr)){o.width=Math.round(W*dpr);o.height=Math.round(H*dpr);}
   c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,o.width,o.height);c.setTransform(dpr,0,0,dpr,0,0);
   const C=getCamera();

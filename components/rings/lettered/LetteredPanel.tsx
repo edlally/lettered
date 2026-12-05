@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PanelProps, PartCardProps } from '@/components/configurator/types';
 import { PartCardFrame } from '@/components/ui/PartCard';
-import { Section, Segmented, Slider, Swatches, Toggle } from '@/components/ui/controls';
+import { Section, Segmented, Slider, Swatches, Tiles, Toggle } from '@/components/ui/controls';
 import { formatPrice } from '@/lib/money';
 import type { RingInfo } from '@/components/engine/types';
 import {
@@ -92,10 +92,18 @@ function SizePicker({ uk, onChange }: { uk: number | null; onChange: (uk: number
   );
 }
 
-/** The word, typed into a field (the panel's Word section and the Lettering card). */
-function WordField({ text, onChange, compact = false }: { text: string; onChange: (t: string) => void; compact?: boolean }) {
+/** The lettering style: a tile per font, its sample drawn in that font (the engine registers the faces as RF-<id>). */
+function StylePicker({ v, update }: { v: LetteredParams; update: PanelProps['update'] }) {
+  return <Tiles label="Lettering style" options={FONTS} value={v.font} onChange={(font) => update({ font })}
+    sample={(id) => (isLower(id) ? 'abc' : 'ABC')} fontOf={(id) => `"RF-${id}", system-ui, sans-serif`} />;
+}
+const isLower = (font: string) => !!FONTS.find((f) => f.id === font)?.lower;
+
+/** The word, typed into a field (the panel's Word section and the Lettering card). Stored in capitals; a lower-case
+    style shows it in lower case, as on the ring. */
+function WordField({ text, onChange, compact = false, lower = false }: { text: string; onChange: (t: string) => void; compact?: boolean; lower?: boolean }) {
   return (
-    <div className={`word-field${compact ? ' is-compact' : ''}`}>
+    <div className={`word-field${compact ? ' is-compact' : ''}${lower ? ' is-lower' : ''}`}>
       <input className="word" value={text} maxLength={TEXT_MAX} placeholder="TYPE HERE" autoComplete="off" spellCheck={false}
         aria-label="Your word" onChange={(e) => onChange(cleanText(e.target.value))} />
       <div className="word-meta">
@@ -129,7 +137,7 @@ export function LetteredPanel(p: PanelProps) {
   const v = p.params as LetteredParams;
   const metal = METALS.find((m) => m.id === v.metal);
   const metals = <MetalChoice v={v} update={p.update} />;
-  return <FullPanel {...p} v={v} word={<WordField text={v.text} onChange={(text) => p.update({ text })} />} metals={metals} metalLabel={metal?.label ?? ''} />;
+  return <FullPanel {...p} v={v} word={<WordField text={v.text} lower={isLower(v.font)} onChange={(text) => p.update({ text })} />} metals={metals} metalLabel={metal?.label ?? ''} />;
 }
 
 function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals: ReactNode; metalLabel: string }) {
@@ -199,6 +207,7 @@ function FullPanel(p: PanelProps & { v: LetteredParams; word: ReactNode; metals:
         {tab === 'design' && (<Section id="metal" title="Metal" aside={p.metalLabel} index={i++}>{p.metals}</Section>)}
 
         {tab === 'design' && (<Section id="lettering" index={i++}>
+          <StylePicker v={v} update={p.update} />
           <Toggle label="Repeat around the ring" checked={v.repeat} onChange={(repeat) => p.update({ repeat })} />
           {v.text.trim().includes(' ') && (
             <div className="row-label">
@@ -317,9 +326,11 @@ export function LetteredPartCard(p: PartCardProps) {
     return (
       <PartCardFrame title="Lettering" onClose={p.onClose}>
         <p className="card-hint">{p.tool ? 'Placing a connector.' : p.editing ? 'Type to change the word on the ring, or here.' : 'Click the letters to type, or change the word here.'}</p>
-        <div className="gap-top"><WordField compact text={v.text} onChange={(text) => p.update({ text })} /></div>
+        <div className="gap-top"><WordField compact text={v.text} lower={isLower(v.font)} onChange={(text) => p.update({ text })} /></div>
         <div className="row-label"><span>Metal</span><small>{METALS.find((m) => m.id === v.metal)?.label ?? ''}</small></div>
         <MetalChoice v={v} update={p.update} />
+        <div className="row-label"><span>Style</span></div>
+        <StylePicker v={v} update={p.update} />
         <Slider label="Letter height" {...RANGES.width} value={v.width} onChange={(width) => p.update({ width })} display={mm(v.width)} />
         <Slider label="Letter depth" {...RANGES.thick} value={v.thick} onChange={(thick) => p.update({ thick })} display={mm(v.thick)} />
         {v.text.trim().includes(' ') && (

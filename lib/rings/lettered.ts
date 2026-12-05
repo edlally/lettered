@@ -3,9 +3,14 @@ import type { RingDefinition } from './types';
 
 /* Option catalogues. The ids must match the engine's (engines/lettered/engine.js: FONTS, METALS, FINISH);
    checkCatalog below reports drift in the browser console. */
+/* lower: the style draws the word in lower case. The text itself stays in capitals (schema, links, bags, checkout), so
+   switching style never changes the word. Italic is Helvetica Black Italic (owner, 2026-12-05). */
 export const FONTS = [
-  { id: 'archivo', label: 'Block' },
+  { id: 'archivo', label: 'Block', lower: false },
+  { id: 'helvetica', label: 'Italic', lower: true },
 ] as const;
+/** The word as the ring shows it (lower case in a lower-case style). */
+export const shownText = (text: string, font: string) => (FONTS.find((f) => f.id === font)?.lower ? text.toLowerCase() : text);
 
 /* Metals are picked in two steps: the colour (a swatch), then the grade (carat, or the kind of silver). Each metal id is
    one colour + grade; densities are typical published values (g/cm³) for casting alloys of that grade. */
@@ -118,7 +123,7 @@ export const pieceName = (c: string | null | undefined) => (c === 'band' ? 'the 
 export const letteredSchema = z.strictObject({
   text: z.string().max(TEXT_MAX).regex(/^[A-Z0-9 &+\-#/@$]*$/),
   repeat: z.boolean(),
-  font: z.enum(ids(FONTS)).catch('archivo'), // links and bags from before Block became the only style still open
+  font: z.enum(ids(FONTS)).catch('archivo'), // styles that were removed (Tall, Round, Serif, Slab) open as Block
   gap: z.enum(ids(GAPS)),
   /** UK size; null until the customer picks one (Design tab or bag; checkout asks for it). */
   uk: stepped(RANGES.uk).nullable(),
@@ -207,7 +212,7 @@ export const lettered: RingDefinition<LetteredDesign> = {
     },
   },
   describe(d) {
-    const word = d.text.trim();
+    const word = shownText(d.text.trim(), d.font);
     return {
       title: word ? `Lettered ring · “${word}”` : 'Lettered plain band',
       details: [

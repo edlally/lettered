@@ -9,10 +9,13 @@ const ENGINE={id:'lettered',version:3};
 let host={on:null},mounted=false;
 const emit=(type,data)=>{if(host.on)try{host.on(type,data);}catch(e){console.error(e);}};
 /* ---------------------------------------------------------------- fonts */
+/* lower: the style is drawn in lower case (the text itself stays in capitals: the site, links and bags store it so).
+   borrow: characters the font lacks, drawn from another style, slanted to sit with the italic */
 const FONTS={
-  archivo:{label:'Block',b64:'__F_ARCHIVO__'}
+  archivo:{label:'Block',b64:'__F_ARCHIVO__'},
+  helvetica:{label:'Italic',b64:'__F_HELVETICA__',lower:true,borrow:{chars:'+#',from:'archivo',skew:0.2}}
 };
-const FALL={archivo:'"Arial Black",Impact,sans-serif'};
+const FALL={archivo:'"Arial Black",Impact,sans-serif',helvetica:'"Helvetica Neue",Helvetica,Arial,sans-serif'};
 const fam=k=>`"RF-${k}",${FALL[k]}`;
 let fontsP=null;const fontsReady=()=>fontsP||(fontsP=loadFonts());
 async function loadFonts(){
@@ -23,7 +26,9 @@ async function loadFonts(){
       await ff.load(); document.fonts.add(ff);
     }catch(e){console.warn('font failed',k,e)}
   }));
+  fontsLoaded=true;
 }
+let fontsLoaded=false;
 /* ---------------------------------------------------------------- state */
 const st={text:'SOFT',repeat:false,font:'archivo',gap:'low',uk:13,width:5,thick:1.8,shank:45,bandFit:true,
   metal:'yellow18',finish:'polished',surface:'studio',pose:'lying',dof:0.45,exposure:1,bars:true,bevel:true,heat:false,load:20,lens:'standard',fov:170,
@@ -71,8 +76,8 @@ function geometry(){
   const D=ukDiameter(st.uk), rin=D/2, rout=rin+st.thick, rmid=(rin+rout)/2, Cmid=2*Math.PI*rmid;
   const ppm=Math.min(46,4000/Cmid);
   const Wpx=Math.round(Cmid*ppm);
-  const pad=1.2;
-  const Hpx=Math.round((st.width+2*pad)*ppm);
+  const pad=1.2, fm=fontMetrics(st.font);
+  const Hpx=Math.round((st.width*(fm.asc+fm.dsc)+2*pad)*ppm);
   return {D,rin,rout,rmid,Cmid,ppm,Wpx,Hpx,Hs:Hpx/ppm};
 }
 /* ------------------------------------------------------------- glyphs */
@@ -81,6 +86,20 @@ const capRatio={}; let gcache=new Map();
 function getCapRatio(k){
   if(!capRatio[k]){gctx.font=`200px ${fam(k)}`; const m=gctx.measureText('H'); capRatio[k]=(m.actualBoundingBoxAscent/200)||0.72;}
   return capRatio[k];
+}
+/* a style's heights, as fractions of its cap height (the letter height): the top of its tallest letters (asc), the foot
+   of its descenders (dsc) and its x-height (xh, where the mid bar between words is centred). Capitals: 1, 0, 1, so the
+   cap height is the whole row. Lower case: the ring's mid-plane runs halfway between ascender and descender. */
+const fmet={};
+function fontMetrics(k){
+  if(fmet[k])return fmet[k];
+  if(!FONTS[k]||!FONTS[k].lower)return {asc:1,dsc:0,xh:1};
+  const cap=getCapRatio(k)*200; gctx.font=`200px ${fam(k)}`;
+  const most=(s,f)=>Math.max(...[...s].map(c=>gctx.measureText(c)[f]));
+  const m={asc:Math.max(1,most('bdfhklt','actualBoundingBoxAscent')/cap),dsc:Math.min(0.5,Math.max(0,most('gjpqy','actualBoundingBoxDescent')/cap)),
+    xh:Math.min(1,most('xvwz','actualBoundingBoxAscent')/cap)||0.73};
+  if(fontsLoaded)fmet[k]=m;   /* measured before the font loaded would be the fallback's */
+  return m;
 }
 function profile(rec){
   const {w,h}=rec; const d=rec.ctx.getImageData(0,0,w,h).data;
@@ -97,20 +116,49 @@ function profile(rec){
 function frameDims(cap){return {bl:Math.ceil(cap*1.25),h:Math.ceil(cap*1.25+cap*0.5)};}
 function getGlyph(font,cap,ch){
   const key=font+'|'+Math.round(cap)+'|'+ch; if(gcache.has(key))return gcache.get(key);
-  const fs=cap/getCapRatio(font);
-  gctx.font=`${fs}px ${fam(font)}`; const adv=gctx.measureText(ch).width;
-  const fd=frameDims(cap); const padL=Math.ceil(fs*0.25), w=Math.ceil(adv+fs*0.5);
+  const bo=FONTS[font].borrow, b=bo&&bo.chars.includes(ch)?bo:null, src=b?b.from:font;
+  const fs=cap/getCapRatio(src);
+  gctx.font=`${fs}px ${fam(src)}`; const adv=gctx.measureText(ch).width;
+  const fd=frameDims(cap); const padL=Math.ceil(fs*0.25), w=Math.ceil(adv+fs*0.5+(b?b.skew*cap:0));
   const c=document.createElement('canvas'); c.width=w; c.height=fd.h;
   const ctx=c.getContext('2d',{willReadFrequently:true});
-  ctx.font=`${fs}px ${fam(font)}`; ctx.fillStyle='#fff'; ctx.textBaseline='alphabetic'; ctx.fillText(ch,padL,fd.bl);
+  if(b)ctx.setTransform(1,0,-b.skew,1,b.skew*fd.bl,0);   /* slanted about the baseline */
+  ctx.font=`${fs}px ${fam(src)}`; ctx.fillStyle='#fff'; ctx.textBaseline='alphabetic'; ctx.fillText(ch,padL,fd.bl);
+  if(FONTS[font].lower){ctx.setTransform(1,0,0,1,0,0);joinIslands(ctx,w,fd.h);}
   const rec=profile({canvas:c,ctx,w,h:fd.h,bl:fd.bl,ch}); gcache.set(key,rec); return rec;
 }
+/* the dot of a lower-case i or j would be a loose piece of metal: a neck about half the dot's width joins it to the
+   stem below (so it still reads as a dot). Any other island in a glyph is joined the same way. */
+function joinIslands(ctx,w,h){
+  const d=ctx.getImageData(0,0,w,h).data,N=w*h,lab=new Int32Array(N).fill(-1),stack=new Int32Array(N),comps=[];
+  for(let i=0;i<N;i++){
+    if(lab[i]>=0||d[i*4+3]<128)continue;
+    const c={id:comps.length,n:0,x0:w,x1:-1,y0:h,y1:-1};let sp=0;stack[sp++]=i;lab[i]=c.id;
+    while(sp){const p=stack[--sp];c.n++;const y=(p/w)|0,x=p-y*w;
+      if(x<c.x0)c.x0=x;if(x>c.x1)c.x1=x;if(y<c.y0)c.y0=y;if(y>c.y1)c.y1=y;
+      for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1])if(q>=0&&lab[q]<0&&d[q*4+3]>=128){lab[q]=c.id;stack[sp++]=q;}}
+    comps.push(c);
+  }
+  if(comps.length<2)return;
+  const main=comps.reduce((a,b)=>b.n>a.n?b:a);
+  for(const c of comps){
+    if(c===main||c.n<20)continue;
+    const yb=c.y1;let l=-1,r=-1;for(let x=c.x0;x<=c.x1;x++)if(lab[yb*w+x]===c.id){if(l<0)l=x;r=x;}
+    const xb=(l+r)/2;let best=Infinity,bx=0,by=0;          /* the island's foot, then the nearest point of the letter */
+    for(let y=main.y0;y<=main.y1;y++)for(let x=main.x0;x<=main.x1;x++)
+      if(lab[y*w+x]===main.id){const q=(x-xb)*(x-xb)+(y-yb)*(y-yb);if(q<best){best=q;bx=x;by=y;}}
+    let ml=bx,mr=bx;while(ml>0&&lab[by*w+ml-1]===main.id)ml--;while(mr<w-1&&lab[by*w+mr+1]===main.id)mr++;
+    const xm=(ml+mr)/2,nw=Math.max(2,0.55*(c.x1-c.x0+1)),dip=Math.max(2,0.25*(c.y1-c.y0+1));   /* the stem's middle */
+    ctx.beginPath();ctx.moveTo(xb-nw/2,yb-dip);ctx.lineTo(xb+nw/2,yb-dip);ctx.lineTo(xm+nw/2,by+dip);ctx.lineTo(xm-nw/2,by+dip);ctx.closePath();ctx.fill();
+  }
+}
 function getBar(kind,cap){
-  const key='bar|'+kind+'|'+Math.round(cap); if(gcache.has(key))return gcache.get(key);
+  const mid=fontMetrics(st.font).xh*cap;
+  const key='bar|'+kind+'|'+Math.round(cap)+(kind==='mid'?'|'+Math.round(mid):''); if(gcache.has(key))return gcache.get(key);
   const fd=frameDims(cap); const w=Math.ceil(cap*0.42);
   const c=document.createElement('canvas'); c.width=w; c.height=fd.h; const ctx=c.getContext('2d',{willReadFrequently:true});
   ctx.fillStyle='#fff'; const bh=Math.round(cap*0.2);
-  const y=kind==='mid'?Math.round(fd.bl-cap/2-bh/2):Math.round(fd.bl-bh);
+  const y=kind==='mid'?Math.round(fd.bl-mid/2-bh/2):Math.round(fd.bl-bh);
   ctx.fillRect(0,y,w,bh);
   const rec=profile({canvas:c,ctx,w,h:fd.h,bl:fd.bl,ch:' '}); gcache.set(key,rec); return rec;
 }
@@ -134,7 +182,7 @@ function makePieces(txt,cap){
 }
 function planRing(g){
   OVPX=Math.max(2,0.22*g.ppm);
-  const txt=st.text.toUpperCase().trim().replace(/\s+/g,' ');
+  const t0=st.text.trim().replace(/\s+/g,' '), txt=FONTS[st.font].lower?t0.toLowerCase():t0.toUpperCase();
   let cap=st.width*g.ppm; const minCap=1.5*g.ppm;
   for(let it=0;it<6;it++){
     const pieces=makePieces(txt,cap);
@@ -155,7 +203,7 @@ function rasterize(g,plan){
   const W=g.Wpx,H=g.Hpx;
   const cvs=[0,1,2,3].map(()=>{const c=document.createElement('canvas');c.width=W;c.height=H;return c;});
   const cx=cvs.map(c=>c.getContext('2d',{willReadFrequently:true}));
-  const cap=plan.cap, baseRow=H/2+cap/2;
+  const cap=plan.cap, fm=fontMetrics(st.font), baseRow=H/2+cap*(fm.asc-fm.dsc)/2;   /* capitals: H/2+cap/2 */
   const inst=[];
   const draw=(rec,X,ch,s)=>{const Y=baseRow-rec.bl; for(const o of [-W,0,W]) cx[ch].drawImage(rec.canvas,X+o,Y,rec.w*s,rec.h); inst.push({rec,X,s,Y});};
   let info={},band=null;
@@ -296,6 +344,18 @@ const ACC_FMT=extF?{i:gl.RGBA32F,t:gl.FLOAT}:{i:gl.RGBA16F,t:gl.HALF_FLOAT};
 const VS=`#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}`;
 
+/* Adaptive sampling. The accumulation keeps the running mean colour (rgb) and the running mean of the squared
+   luminance (a), so each pixel knows its own noise. Once a pixel's remaining error, taken through the display's tone
+   curve, is below uConv of one 8-bit level (and it has at least uMinN samples), it is settled: it keeps its value and
+   costs one read from then on. Rare bright paths keep a pixel's variance high, so it keeps sampling. */
+const CONV_GLSL=`
+const vec3 LUMA=vec3(0.2126,0.7152,0.0722);
+float dispL(float x){x=max(x,0.0)*uExpo;return pow(clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0),1.0/2.2);}
+bool settled(vec4 p,float n){
+  if(uConv<=0.0||n<uMinN)return false;
+  float m=dot(p.rgb,LUMA),se=sqrt(max(p.a-m*m,0.0)/n);
+  return (dispL(m+se)-dispL(m-se))*127.5<uConv;
+}`;
 const FS_PT=`#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D uSDF; uniform sampler2D uPrev;
@@ -307,9 +367,11 @@ uniform vec3 uF0; uniform float uRough;
 uniform vec3 uFloorAlb; uniform float uFloorRough;
 uniform vec3 uBgLo,uBgHi,uAmb; uniform float uEnvI;
 uniform float uKey,uFloorF0,uFloorFr,uFloorTex,uFloorSee; uniform vec3 uNearTint;
+uniform float uConv,uMinN,uExpo;
 out vec4 outc;
 const float PI=3.14159265359;
 uint rs;
+${CONV_GLSL}
 uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
 float rnd(){rs=pcg(rs);return float(rs)*(1.0/4294967295.0);}
 
@@ -483,6 +545,8 @@ vec3 trace(vec3 ro,vec3 rd){
   return mix(L,bgc,fog);
 }
 void main(){
+  vec4 prev=uCount>0.0?texelFetch(uPrev,ivec2(gl_FragCoord.xy),0):vec4(0.0);
+  if(settled(prev,uCount)){outc=prev;return;}
   rs=pcg(uint(gl_FragCoord.x)+uint(gl_FragCoord.y)*uint(uRes.x)+pcg(uSeed));
   vec2 jit=vec2(rnd(),rnd());
   vec2 ndc=((gl_FragCoord.xy+jit)-0.5*uRes)/(0.5*uRes.y)-uShift;
@@ -511,9 +575,14 @@ void main(){
     ro+=uRight*r*cos(a)+uUp*r*sin(a); rd=normalize(fp-ro);
   }
   vec3 c=trace(ro,rd)*lensW;
-  vec3 prev=uCount>0.0?texelFetch(uPrev,ivec2(gl_FragCoord.xy),0).rgb:vec3(0.0);
-  outc=vec4(prev+(c-prev)/(uCount+1.0),1.0);
+  float L=dot(c,LUMA);
+  outc=prev+(vec4(c,L*L)-prev)/(uCount+1.0);
 }`;
+/* the occlusion check behind "every pixel has settled": draws nothing, and only unsettled pixels pass */
+const FS_LEFT=`#version 300 es
+precision highp float; uniform sampler2D uAcc; uniform float uCount,uConv,uMinN,uExpo; out vec4 o;
+${CONV_GLSL}
+void main(){if(settled(texelFetch(uAcc,ivec2(gl_FragCoord.xy),0),uCount))discard;o=vec4(0.0);}`;
 
 const FS_DISP=`#version 300 es
 precision highp float; uniform sampler2D uAcc; uniform vec2 uRes; uniform float uExp,uVig; out vec4 o;
@@ -531,8 +600,8 @@ function compile(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);
 function program(fs){const p=gl.createProgram();gl.attachShader(p,compile(gl.VERTEX_SHADER,VS));gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);
   if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('Link error: '+gl.getProgramInfoLog(p));
   const u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name.replace(/\[0\]$/,'')]=gl.getUniformLocation(p,a.name);}return {p,u};}
-let PT,DISP;
-try{PT=program(FS_PT);DISP=program(FS_DISP);}catch(e){fatal(String(e.message||e));console.error(e);return null;}
+let PT,DISP,LEFT;
+try{PT=program(FS_PT);DISP=program(FS_DISP);LEFT=program(FS_LEFT);}catch(e){fatal(String(e.message||e));console.error(e);return null;}
 gl.bindVertexArray(gl.createVertexArray());
 
 let sdfTex=gl.createTexture();
@@ -554,6 +623,19 @@ function freeTargets(){for(const t of targets)if(t){gl.deleteTexture(t.tex);gl.d
 /* ------------------------------------------------------------ camera/state */
 const cam={az:0,el:0.5,dist:90,dgoal:90,tx:0,ty:0,tz:0};
 let count=0,draft=false,interacting=false,idleTimer=0,passes=1,maxSamples=1500,dirtyUniforms=true;
+/* Pacing (owner, 2026-12-05: "The rendering reduces the frame rate, and makes mobile devices get warm"). The GPU gets
+   PACE.duty of each refresh interval: a fence put after each frame's passes is looked at that far into the frame. In
+   time, one more pass may go in; late twice, fewer passes (and below one pass a frame, passes every 2nd-4th frame). A
+   frame whose last work is still running on the GPU renders nothing, so no queue builds up and the page keeps its frame
+   rate. CONV: adaptive sampling (FS_PT); when every pixel has settled the render stops before maxSamples. */
+const PACE={duty:0.7,first:0.9,firstN:48,on:true}, CONV={tau:0.5,minN:192};   /* the first 48 samples (the first look) get 90% */
+let fenceO=null,stride=1,skipN=0,paceOK=0,paceLate=0,vsync=16.7;
+let allSettled=false,gen=0;
+/* left: the part of the frame still sampling. Every 16 samples, occlusion queries over 32 px column and row strips find
+   the box around every unsettled pixel; passes are then scissored to it. Pixels outside it are settled, and settled
+   pixels hold the same value in both accumulation targets once a pass has run over them, so the box only takes effect
+   two passes after the answer arrives. */
+const left={qs:null,gen:0,at:0,box:null,pend:null};
 let ringInfo={rout:10,cy:3.5,Hs:10,rmid:9,halfT:0.9,boundH:5,standing:0};
 /* The page may cover parts of the canvas with its UI (insets, CSS px). The ring is framed in the free area that is left:
    the camera keeps its distance maths but the image is shifted (an off-axis "shift lens"), so perspective stays natural.
@@ -599,7 +681,7 @@ function getCamera(){
   const f=vN(vS(pivot,pos)),r=vN([-f[2],0,f[0]]),u=vX(r,f);
   return {pos,f,r,u};
 }
-function resetAccum(){count=0;}
+function resetAccum(){count=0;allSettled=false;gen++;left.at=0;left.box=null;left.pend=null;}
 /* focus: automatic as you zoom in (owner, 2026-12-04: "make the focus automatic when zooming. Not total focus tho").
    At the home view and further out the lens is focused on the ring's centre (the camera distance), as before. Zooming in
    moves the focus towards the nearest point of the ring's centre line (the part facing you), all the way there at the
@@ -644,7 +726,9 @@ async function rebuild(){
     for(let c=0;c<4;c++){const s=fields[c]; if(s) for(let i=0;i<W*H;i++)data[i*4+c]=s[i];}
     RING={data,W,H,ppm:g.ppm,Hs:g.Hs,rmid:g.rmid,rin:g.rin,g,plan,joints:info.joints||[],cap:plan.cap,
       inst:info.inst||[],text:st.text,pieceRaw:pieceRawOf(st.text,st.gap),conns:info.conns||[],autoBars:info.autoBars||[],bars:info.bars||[],occ:info.occ||null,occIn:info.occIn||null,
-      barD:info.barD,connSpots:info.connSpots||0};
+      barD:info.barD,connSpots:info.connSpots||0,
+      /* half the lettering row's height (mm): ascender to descender in a lower-case style, else half the cap height */
+      halfMM:(()=>{const fm=fontMetrics(st.font);return (fm.asc+fm.dsc)/2*plan.cap/g.ppm;})()};
     gl.bindTexture(gl.TEXTURE_2D,sdfTex);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,W,H,0,gl.RGBA,gl.FLOAT,data);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -701,18 +785,66 @@ function renderPass(){
   setU(P,'uF0',mt.f0);setU(P,'uRough',FINISH[st.finish].r);
   setU(P,'uKey',sf.key);setU(P,'uFloorF0',sf.f0);setU(P,'uFloorFr',sf.fr);setU(P,'uFloorTex',sf.tex);setU(P,'uNearTint',sf.near);setU(P,'uFloorSee',sf.see);
   setU(P,'uFloorAlb',sf.alb);setU(P,'uFloorRough',sf.rough);setU(P,'uBgLo',sf.lo);setU(P,'uBgHi',sf.hi);setU(P,'uAmb',sf.amb);setU(P,'uEnvI',sf.envI);
+  setU(P,'uConv',convOn()?CONV.tau:0);setU(P,'uMinN',CONV.minN);setU(P,'uExpo',st.exposure);
+  if(left.pend&&count>=left.pend.at){left.box=left.pend.box;left.pend=null;}
+  const bx=convOn()?left.box:null;
+  if(bx){gl.enable(gl.SCISSOR_TEST);gl.scissor(bx[0],bx[1],bx[2]-bx[0],bx[3]-bx[1]);}
   gl.drawArrays(gl.TRIANGLES,0,3);cur^=1;count++;
+  if(bx)gl.disable(gl.SCISSOR_TEST);
 }
+/* settling needs the 32-bit accumulation (the squared luminance could overflow half floats); never while dragging */
+const convOn=()=>CONV.tau>0&&!!extF&&!draft;
+/* the strips' queries are answered a frame or two later: then the box (or "all settled") follows */
+function checkLeft(){
+  const Q=gl.ANY_SAMPLES_PASSED_CONSERVATIVE;
+  if(left.qs){
+    if(!left.qs.every(q=>gl.getQueryParameter(q.q,gl.QUERY_RESULT_AVAILABLE)))return;
+    let x0=1e9,x1=-1,y0=1e9,y1=-1;
+    for(const q of left.qs){if(gl.getQueryParameter(q.q,gl.QUERY_RESULT)){
+      if(q.col){x0=Math.min(x0,q.a);x1=Math.max(x1,q.b);}else{y0=Math.min(y0,q.a);y1=Math.max(y1,q.b);}}gl.deleteQuery(q.q);}
+    const g=left.gen;left.qs=null;
+    if(g!==gen)return;
+    if(x1<0||y1<0)allSettled=true;else left.pend={box:[x0,y0,x1,y1],at:count+2};
+    return;
+  }
+  if(!convOn()||count<CONV.minN||count-left.at<16)return;
+  left.at=count;left.gen=gen;left.qs=[];
+  const b=left.pend?left.pend.box:left.box||[0,0,rw,rh],S=32;
+  gl.bindFramebuffer(gl.FRAMEBUFFER,targets[cur^1].fbo);gl.viewport(0,0,rw,rh);gl.colorMask(false,false,false,false);gl.enable(gl.SCISSOR_TEST);
+  gl.useProgram(LEFT.p);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,targets[cur].tex);gl.uniform1i(LEFT.u.uAcc,0);
+  gl.uniform1f(LEFT.u.uCount,count);gl.uniform1f(LEFT.u.uConv,CONV.tau);gl.uniform1f(LEFT.u.uMinN,CONV.minN);gl.uniform1f(LEFT.u.uExpo,st.exposure);
+  const strip=(col,a,c)=>{const q=gl.createQuery();
+    if(col)gl.scissor(a,b[1],c-a,b[3]-b[1]);else gl.scissor(b[0],a,b[2]-b[0],c-a);
+    gl.beginQuery(Q,q);gl.drawArrays(gl.TRIANGLES,0,3);gl.endQuery(Q);left.qs.push({q,col,a,b:c});};
+  for(let x=b[0];x<b[2];x+=S)strip(true,x,Math.min(b[2],x+S));
+  for(let y=b[1];y<b[3];y+=S)strip(false,y,Math.min(b[3],y+S));
+  gl.disable(gl.SCISSOR_TEST);gl.colorMask(true,true,true,true);
+}
+/* o: the fence of a frame that started at t0 with a GPU budget of `due` ms. A probe that runs late (the page was busy)
+   only counts when the work is still unfinished. */
+function paceProbe(o,t0,due){
+  if(o.dead||!PACE.on)return;
+  const done=gl.getSyncParameter(o.s,gl.SYNC_STATUS)===gl.SIGNALED;
+  if(!done)paceVote(false);else if(performance.now()-t0<=due+4)paceVote(true);
+}
+function paceVote(inTime){
+  if(inTime)paceOK++;else paceLate++;
+  if(paceLate>=2){if(passes>1)passes=Math.max(1,Math.floor(passes*0.75));else stride=Math.min(4,stride+1);paceOK=paceLate=0;}
+  else if(paceOK>=10){if(stride>1)stride--;else passes=Math.min(32,passes+1);paceOK=paceLate=0;}
+}
+function dropFence(){if(fenceO){fenceO.dead=true;gl.deleteSync(fenceO.s);fenceO=null;}}
 function displayPT(){
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,rw,rh);gl.useProgram(DISP.p);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,targets[cur].tex);gl.uniform1i(DISP.u.uAcc,0);
   gl.uniform2f(DISP.u.uRes,rw,rh);gl.uniform1f(DISP.u.uExp,st.exposure);gl.uniform1f(DISP.u.uVig,SURF[st.surface].vig);gl.drawArrays(gl.TRIANGLES,0,3);
 }
-let last=performance.now(),dtAcc=0,dtN=0,fc=0,alive=true,lastSamples=-1;
+let last=performance.now(),fc=0,alive=true,lastSamples=-1,lastSettled=false;
 function frame(now){
   if(!alive)return;
   requestAnimationFrame(frame);
-  const dt=Math.min(0.05,(now-last)/1000);last=now;
+  const dt=Math.min(0.05,(now-last)/1000),gap=now-last;last=now;
+  /* the refresh interval: falls at once to a shorter frame gap, creeps back up slowly (a display that drops to 60 Hz) */
+  if(gap>2&&gap<40)vsync=gap<vsync?Math.max(6,gap):Math.min(34,vsync+(Math.min(gap,1.5*vsync)-vsync)*0.002);
   drawOverlay(now,!!(down&&down.gizmo&&down.gizmo.dragging));stepCaretFollow(dt);
   if(building||!targets[0])return;
   const fishGoal=st.lens==='fisheye'?1:0;
@@ -731,15 +863,23 @@ function frame(now){
     cam.dist=Math.abs(Math.log(cam.dgoal/cam.dist))<0.004?cam.dgoal:Math.exp(lerp(Math.log(cam.dist),Math.log(cam.dgoal),1-Math.exp(-dt*24)));
     resetAccum();bump();
   }
-  if(count<maxSamples){
-    dtAcc+=dt*1000;dtN++;
-    if(dtN>=12){const a=dtAcc/dtN;dtAcc=0;dtN=0;if(a<19&&passes<10)passes++;else if(a>30&&passes>1)passes--;}
-    const np=draft?1:passes;
-    for(let i=0;i<np&&count<maxSamples;i++)renderPass();
-    displayPT();
-  }
+  if(left.qs)checkLeft();
+  if(count<maxSamples&&!allSettled){
+    let go=true;
+    if(fenceO){if(PACE.on&&gl.getSyncParameter(fenceO.s,gl.SYNC_STATUS)!==gl.SIGNALED){go=false;if(!fenceO.waited){fenceO.waited=true;if(!draft)paceVote(false);}}else dropFence();}
+    if(go&&!draft&&PACE.on&&++skipN<stride)go=false;
+    if(go){
+      skipN=0;
+      const np=draft?1:passes;
+      for(let i=0;i<np&&count<maxSamples;i++)renderPass();
+      displayPT();
+      checkLeft();
+      fenceO={s:gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0),dead:false};gl.flush();
+      if(!draft&&PACE.on){const o=fenceO,due=(count<=PACE.firstN?PACE.first:PACE.duty)*vsync;setTimeout(()=>paceProbe(o,now,due),Math.max(1,due-(performance.now()-now)));}
+    }
+  }else dropFence();
   fc++;
-  if(count!==lastSamples){lastSamples=count;emit('samples',{count,max:maxSamples});}
+  if(count!==lastSamples||allSettled!==lastSettled){lastSamples=count;lastSettled=allSettled;emit('samples',{count,max:allSettled?count:maxSamples});}
 }
 /* -------------------------------------------------------------- interaction */
 function bump(){interacting=true;if(!draft){draft=true;sizeTargets();}clearTimeout(idleTimer);
@@ -833,6 +973,7 @@ function snapshot(o){
 function dispose(){
   if(!alive)return;alive=false;mounted=false;
   ac.abort();ro.disconnect();clearTimeout(rbTimer);clearTimeout(idleTimer);if(ui.hoverRaf)cancelAnimationFrame(ui.hoverRaf);
+  dropFence();if(left.qs){left.qs.forEach(q=>gl.deleteQuery(q.q));left.qs=null;}
   if(ui.ctx){ui.ctx.setTransform(1,0,0,1,0,0);ui.ctx.clearRect(0,0,ui.overlay.width,ui.overlay.height);}canvas.style.cursor='';
   if(typeof FEM_STATE!=='undefined'){clearTimeout(FEM_STATE.timer);if(FEM_STATE.worker){FEM_STATE.worker.terminate();FEM_STATE.worker=null;}}
   if(SDFW.pool){SDFW.pool.forEach(w=>w.terminate());SDFW.pool=null;}SDFW.ok=false;
@@ -848,7 +989,7 @@ function setEditing(o){
 function select(part,index){ui.sel=part==='letters'||part==='band'?part:part==='conn'&&st.conns[index]?'conn:'+index
   :part==='bar'&&RING&&(RING.autoBars||[]).some(b=>b.k===index)?'bar:'+index:null;if(ui.sel!=='letters')ui.edit=null;return ui.sel?bboxOf(ui.sel):null;}
 const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),setInsets,
-  setInteractive,setEditing,select,setTool,layout,setOverlayStyle:o=>{Object.assign(ui.style,o||{});},
+  setInteractive,setEditing,select,setTool,layout,setOverlayStyle:o=>{Object.assign(ui.style,o||{});ui.styleV=(ui.styleV||0)+1;},
   snapshot,exportSTL,saveSTLAgain:()=>deliverSTL(),
   catalog:()=>({fonts:Object.keys(FONTS).map(k=>({id:k,label:FONTS[k].label,family:`RF-${k}`})),metals:Object.keys(METALS),finishes:Object.keys(FINISH),surfaces:Object.keys(SURF)}),
   dispose};
@@ -856,7 +997,7 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
 /* --------------------------------------------------------------------- boot */
 applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
 if(host.overlay&&host.overlay.getContext){ui.overlay=host.overlay;ui.ctx=host.overlay.getContext('2d');}
-window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},get focus(){const c=getCamera();return focusDist(c.pos,c.f);},get fishMix(){return fishMix},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},get need(){return NEED},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
+window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},get focus(){const c=getCamera();return focusDist(c.pos,c.f);},get fishMix(){return fishMix},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get maxSamples(){return maxSamples},CONV,PACE,get passes(){return passes},set passes(v){passes=v},get stride(){return stride},get vsync(){return vsync},get allSettled(){return allSettled},targetsNow:()=>({fbo:targets[cur].fbo,w:rw,h:rh}),get leftBox(){return left.box},get ring(){return RING},get fem(){return FEM_STATE},get need(){return NEED},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
 mounted=true;
 (async()=>{
   await fontsReady(); if(!alive)return;

@@ -461,6 +461,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
   useEffect(() => {
     let raf = 0, last = performance.now(), side: string | null = null;
     let at: { x: number; y: number } | null = null;
+    let shown = '';
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const api = apiRef.current;
@@ -487,6 +488,7 @@ export function Configurator({ ringId }: { ringId: RingId }) {
       if (!el) {
         at = null;
         side = null;
+        shown = '';
         return;
       }
       const L = api.layout();
@@ -498,7 +500,9 @@ export function Configurator({ ringId }: { ringId: RingId }) {
         at.x += (spot.left - at.x) * k;
         at.y += (spot.top - at.y) * k;
       }
-      el.style.transform = `translate3d(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px, 0)`;
+      // written only when it moves: an unchanged card costs no style work while the page sits still
+      const tf = `translate3d(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px, 0)`;
+      if (tf !== shown) el.style.transform = shown = tf;
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
