@@ -61,7 +61,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `2000968` | | the Softlabs logo top right (your grey on the dark scene, lighter on the light ones) |
 | `61d7747` | | the page opens on SOFT at 5 mm letter height |
 | `452e8bd` | | new lower-case softlabs logo: bright on the black studio, the opposite (near black) on the white one |
-| latest `main` | | focus follows the zoom (the front of the ring sharp close up, the rest still soft); Band depth back in the Proportions tab |
+| `403f07a` | | focus follows the zoom (the front of the ring sharp close up, the rest still soft); Band depth back in the Proportions tab |
+| latest `main` | | quick, smooth switch between the Standard and Fisheye lenses |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 

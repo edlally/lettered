@@ -570,6 +570,16 @@ const minDist=()=>st.lens==='fisheye'?Math.max(14,1.25*ringBound()):32, maxDist=
    Focal length f in NDC units (canvas half-height = 1), chosen so the free area's diagonal spans st.fov degrees.
    The camera moves in close, as with a real fisheye. */
 let fishMix=0;
+/* lens change (owner, 2026-12-05: "make the transition between lenses quick and smooth"): one tween in wall-clock time
+   moves the lens blend and the camera distance (to the new lens's home view) together, eased in and out, so it takes
+   the same LENS_MS on a fast or a slow screen (the old exponential ease took about 1.4 s, more when frames were slow,
+   and the re-framing ran on its own quicker ease). A change of mind mid-way starts from where it is, in proportion. */
+const LENS_MS=420;
+let lensTw=null;
+const easeInOut=k=>k<0.5?4*k*k*k:1-Math.pow(-2*k+2,3)/2;
+function startLensTween(now,goal){
+  lensTw={t0:now,dur:Math.max(150,LENS_MS*Math.abs(goal-fishMix)),m0:fishMix,m1:goal,d0:cam.dist,d1:cam.dgoal};
+}
 const ringBound=()=>Math.hypot(ringInfo.rout,ringInfo.Hs/2);
 function fishGeom(){const a=freeArea(),u=0.5*a.H;
   const hd=Math.hypot(a.w/2,a.h/2)/u,f=hd/(2*Math.sin(st.fov*Math.PI/720));
@@ -598,6 +608,7 @@ function resetAccum(){count=0;}
    no lag, hunting or overshoot (the owner asked for that on 2026-12-03). */
 function focusDist(pos,f){
   const d=Math.max(1,cam.dist), h=homeDist(), m=minDist();
+  if(lensTw)return d;   /* mid lens change: the view is going to the new lens's home, where the focus is the centre */
   const t=h>m*1.001?Math.min(1,Math.max(0,Math.log(h/d)/Math.log(h/m))):0;
   if(t<=0)return d;
   let near=Infinity,nearR=d;
@@ -704,13 +715,22 @@ function frame(now){
   const dt=Math.min(0.05,(now-last)/1000);last=now;
   drawOverlay(now,!!(down&&down.gizmo&&down.gizmo.dragging));stepCaretFollow(dt);
   if(building||!targets[0])return;
+  const fishGoal=st.lens==='fisheye'?1:0;
+  if(fishMix!==fishGoal&&(!lensTw||lensTw.m1!==fishGoal))startLensTween(now,fishGoal);
+  let lensZoom=false;
+  if(lensTw){
+    const k=Math.min(1,Math.max(0,(now-lensTw.t0)/lensTw.dur)),e=easeInOut(k);
+    fishMix=k>=1?lensTw.m1:lerp(lensTw.m0,lensTw.m1,e);
+    /* the camera rides the same curve unless something else has since set a new goal (a zoom, a resize) */
+    if(cam.dgoal===lensTw.d1){cam.dist=k>=1?lensTw.d1:Math.exp(lerp(Math.log(lensTw.d0),Math.log(lensTw.d1),e));lensZoom=true;}
+    if(k>=1)lensTw=null;
+    resetAccum();bump();
+  }
   /* zoom: a short ease (most of it within about 0.15 s) that lands exactly on the goal, so the frame starts settling at once */
-  if(cam.dist!==cam.dgoal){
+  if(!lensZoom&&cam.dist!==cam.dgoal){
     cam.dist=Math.abs(Math.log(cam.dgoal/cam.dist))<0.004?cam.dgoal:Math.exp(lerp(Math.log(cam.dist),Math.log(cam.dgoal),1-Math.exp(-dt*24)));
     resetAccum();bump();
   }
-  const fishGoal=st.lens==='fisheye'?1:0;
-  if(fishMix!==fishGoal){fishMix+=(fishGoal-fishMix)*(1-Math.exp(-dt*5));if(Math.abs(fishGoal-fishMix)<1e-3)fishMix=fishGoal;resetAccum();bump();}
   if(count<maxSamples){
     dtAcc+=dt*1000;dtN++;
     if(dtN>=12){const a=dtAcc/dtN;dtAcc=0;dtN=0;if(a<19&&passes<10)passes++;else if(a>30&&passes>1)passes--;}
@@ -836,7 +856,7 @@ const api={id:ENGINE.id,version:ENGINE.version,set,get:()=>Object.assign({},st),
 /* --------------------------------------------------------------------- boot */
 applyPatch(host.initial);setInsets(host.insets);fishMix=st.lens==='fisheye'?1:0;
 if(host.overlay&&host.overlay.getContext){ui.overlay=host.overlay;ui.ctx=host.overlay.getContext('2d');}
-window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},get focus(){const c=getCamera();return focusDist(c.pos,c.f);},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},get need(){return NEED},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
+window.__lettered={api,st,rebuild,cam,defaultView,resetAccum,get count(){return count},get fc(){return fc},get busy(){return building},get focus(){const c=getCamera();return focusDist(c.pos,c.f);},get fishMix(){return fishMix},render:()=>{renderPass();displayPT();},sizeTargets,zoom:(mm,az,el)=>{cam.dist=cam.dgoal=mm;if(az!==undefined)cam.az=az;if(el!==undefined)cam.el=el;userZoomed=true;resetAccum();},set maxSamples(v){maxSamples=v},get ring(){return RING},get fem(){return FEM_STATE},get need(){return NEED},exportSTL,applyStress,runAnalysis,femSolve,makeSDF,pick:(x,y)=>pickAt(x,y),connAt:(x,y)=>connCandidate([x,y]),get ui(){return ui},project:p=>project(p),caretX:c=>caretX(c)};
 mounted=true;
 (async()=>{
   await fontsReady(); if(!alive)return;
