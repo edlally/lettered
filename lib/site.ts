@@ -1,7 +1,7 @@
-/** Site-wide settings. Brand name and logo are placeholders until the real ones are supplied. */
+/** Site-wide settings. */
 export const SITE = {
-  /** Shown after the ring name in page titles; leave empty until the brand name is decided. */
-  name: '',
+  /** The brand (owner, 2026-12-05). The ring pages' browser tab reads just this; other pages read "Page · softlabs". */
+  name: 'softlabs',
   currency: 'gbp' as const,
   locale: 'en-GB',
   /** Countries Stripe Checkout accepts delivery addresses for (ISO 3166-1 alpha-2). */

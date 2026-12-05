@@ -65,7 +65,8 @@ Every version is a commit. Use the commit code to go back (the tags exist in the
 | `f5a11ec` | | quick, smooth switch between the Standard and Fisheye lenses |
 | `6d8d4cc` | | metal choice right under the word field (Design tab, phone sheet, Lettering card) |
 | `c1de96d` | | logo a lighter grey on the white and rose studios; the rendering counter under the studio colour circles |
-| latest `main` | | logo back to near black on the white and rose studios (the counter stays under the circles) |
+| `377441b` | | logo back to near black on the white and rose studios (the counter stays under the circles) |
+| latest `main` | | browser tab title just "softlabs" |
 
 To look at an old version: stop the site (Ctrl+C), run `git switch --detach d0ce913` (any commit code above), then `npm install` and `npm run dev`. To come back: `git switch main`, then `npm run live`. To undo a change for good, ask Claude to revert it (or run `git revert <commit>`); history is never lost. The full list: `git log --oneline`, or the Commits page on GitHub.
 
@@ -92,7 +93,7 @@ Node ≥ 20.9. Everything 3D runs on the visitor's device (WebGL2), so the serve
 | Stripe | env `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`; webhook → `/api/stripe/webhook` (`checkout.session.completed`) | not set: checkout answers "Payments are not connected yet." |
 | Site origin for Stripe return URLs | env `SITE_URL` (optional) | taken from the request |
 | Shipping countries | `lib/site.ts` → `shipsTo` | `['GB']` |
-| Brand name | `lib/site.ts` → `name` (page titles) | empty |
+| Brand name | `lib/site.ts` → `name` (page titles) | `softlabs`: the browser tab reads just "softlabs" on the ring pages, "Thank you · softlabs" after checkout |
 | Logo | `public/brand/softlabs-wordmark.png` (the letters, as an alpha mask), `components/site/Logo.tsx`, colours in `.logo-mark` (`app/globals.css`) | **softlabs** (lower case), top right: bright grey on the dark Onyx scene, near black on Studio and Blush |
 
 Orders: each Stripe line item and the session metadata carry the ring id, version and full design, so any order can be reopened exactly (`?d=` links, `lib/share.ts`) and its STL regenerated. `lib/orders.ts` is called for every paid checkout and currently only logs. That is the place for the database, STL storage and emails.
