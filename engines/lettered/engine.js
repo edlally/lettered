@@ -238,7 +238,10 @@ function rasterize(g,plan){
       draw(pieces[i],shift+(xs[i]+k*P)*s,0,s);
     }
   }
-  info.joints=analyseJoints(g,plan,inst,W,band);info.inst=inst;
+  /* the letters' and band's own open space (no bars yet): what decides whether a gap between two pieces is closed */
+  let sp=null;if(plan.mode!=='plain'){const a=[0,3].map(c=>cx[c].getImageData(0,0,W,H).data),occ=new Uint8Array(W*H);
+    for(let i=0,j=3;i<W*H;i++,j+=4)occ[i]=(a[0][j]>=128||a[1][j]>=128)?1:0;sp={occ,open:openSpace(occ,W,H)};}
+  info.joints=analyseJoints(g,plan,inst,W,band,sp);info.inst=inst;
   /* bars (mask channel 2): the customer's connectors first, then the automatic bars at the gaps still open where the
      stress check says a bar is needed (needDecide, m7: from its cache, or queued for after this rebuild), then the
      connectors inside letters, each only into open space (m7) */

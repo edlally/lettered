@@ -9,19 +9,21 @@ export interface RingInfo {
   /** width of the plain back band (mm), when there is one */
   bandWidth?: number | null;
   /** connectors as placed: k = gap, y = height (mm) where it actually sits, ok = placed; a/b = the pieces it joins (a character,
-      ' ' for a gap bar, 'band' for the back band). why, when not placed: 'joined' = the pieces already join there,
-      'twice' = an earlier connector has the gap, 'room' = no height fits.
+      ' ' for a gap bar, 'band' for the back band). why, when not placed: 'joined' = the pieces are fused over the gap's
+      whole height (no space between them), 'closed' = the space there is enclosed, 'twice' = no height left clear of the
+      earlier connectors in the gap, 'room' = no height fits.
       An in-letter connector has l (piece) and x (0..1 across it) instead of k, b = null, and why 'closed' when the space
       between the strokes is enclosed. */
   conns?: { k?: number; l?: number; x?: number; y: number; ok: boolean; a: string | null; b: string | null; why: 'joined' | 'twice' | 'room' | 'closed' | null }[];
-  /** open gaps that could take a connector now */
+  /** places that could take a connector now: gaps with open space between their pieces, letters with an open space inside */
   connSpots?: number;
   /** every gap where an automatic bar is possible: on = drawn, removed = in noBars (key), conn = a connector took its place */
-  /** automatic bars, one per gap that needs one: why = 'touch' (the pieces barely touch), 'strain' (the joint is the
-   *  ring's weak link in the stress check; strain = its peak over the rest of the ring), 'unknown' (check failed); y: height of its centre (mm) */
+  /** automatic bars, one per gap that needs one: why = 'touch' (the pieces barely touch), 'closing' (the word goes all the
+   *  way round and this joint, last letter to first, closes the ring), 'strain' (the joint is the ring's weak link in
+   *  the stress check; strain = its peak over the rest of the ring), 'unknown' (check failed); y: height of its centre (mm) */
   /** the stress check for the automatic bars is still running for this shape (bars may still appear or go) */
   barsChecking?: boolean;
-  bars?: { k: number; key: string; a: string; b: string; on: boolean; removed: boolean; conn: boolean; why: 'touch' | 'strain' | 'unknown' | null; strain: number; y: number }[];
+  bars?: { k: number; key: string; a: string; b: string; on: boolean; removed: boolean; conn: boolean; why: 'touch' | 'closing' | 'strain' | 'unknown' | null; strain: number; y: number }[];
 }
 /** weak = thin joints found; need = thin joints the stress check says need a bar; bars = automatic bars drawn */
 export interface StructureInfo { mode: string; joints: number; weak: number; need: number; bars: number }
